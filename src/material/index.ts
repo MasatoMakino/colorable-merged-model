@@ -1,10 +1,10 @@
 export {
   ColorableMergedBodyMaterial,
-  ColorableMergedBodyMaterialParam,
+  type ColorableMergedBodyMaterialParam,
 } from "./ColorableMergedBodyMaterial.js";
 export {
   ColorableMergedEdgeMaterial,
-  ColorableMergedEdgeMaterialParam,
+  type ColorableMergedEdgeMaterialParam,
 } from "./ColorableMergedEdgeMaterial.js";
 export * from "./ColorableMergedMaterial.js";
 export * from "./IColorableMergedMaterial.js";
