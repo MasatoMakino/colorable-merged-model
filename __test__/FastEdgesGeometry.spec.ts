@@ -12,7 +12,7 @@ import {
   type TypedArray,
   Uint16BufferAttribute,
 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { FastEdgesGeometry } from "../src";
 
 describe("FastEdgesGeometry", () => {
@@ -25,7 +25,7 @@ describe("FastEdgesGeometry", () => {
     expect(edges.type).toBe("EdgesGeometry");
     expect(edges.parameters).toBeTruthy();
     expect(edges.parameters.thresholdAngle).toBe(thresholdAngle);
-    expect(edges.copy).toBeInstanceOf(Function);
+    expect(typeof edges.copy).toBe("function");
   });
 
   it("thresholdAngle should be 1 by default", () => {
@@ -37,9 +37,7 @@ describe("FastEdgesGeometry", () => {
   const checkPosition = (geo: BufferGeometry) => {
     const fastEdges = new FastEdgesGeometry(geo);
     const edges = new EdgesGeometry(geo);
-    expect(fastEdges.attributes.position.array).toStrictEqual(
-      edges.attributes.position.array,
-    );
+    expect(fastEdges.attributes.position.array).toStrictEqual(edges.attributes.position.array);
   };
   it("should match the position attribute of FastEdgesGeometry with EdgesGeometry", () => {
     checkPosition(new TorusKnotGeometry());
@@ -55,21 +53,19 @@ describe("FastEdgesGeometry", () => {
     const fastEdges = new FastEdgesGeometry(geo);
     const edges = new EdgesGeometry(geo);
     const chunkSize = 6;
-    const fastEdgesArray = splitArrayIntoChunks(
-      fastEdges.attributes.position.array,
-      chunkSize,
-    );
-    const edgesArray = splitArrayIntoChunks(
-      edges.attributes.position.array,
-      chunkSize,
-    );
-    expect(fastEdgesArray.sort()).toStrictEqual(edgesArray.sort());
+    const fastEdgesArray = splitArrayIntoChunks(fastEdges.attributes.position.array, chunkSize);
+    const edgesArray = splitArrayIntoChunks(edges.attributes.position.array, chunkSize);
+    expect(fastEdgesArray.sort(compareAsString)).toStrictEqual(edgesArray.sort(compareAsString));
   };
 
-  function splitArrayIntoChunks(
-    array: TypedArray,
-    chunkSize: number,
-  ): number[][] {
+  // The order of sort() without a comparator: the string forms in code unit order.
+  function compareAsString(a: number[], b: number[]): number {
+    const x = String(a);
+    const y = String(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  }
+
+  function splitArrayIntoChunks(array: TypedArray, chunkSize: number): number[][] {
     const result: number[][] = [];
     for (let i = 0; i < array.length; i += chunkSize) {
       const chunk = Array.from(array.slice(i, i + chunkSize));
@@ -114,9 +110,7 @@ describe("FastEdgesGeometry", () => {
       const edges1 = new FastEdgesGeometry(geo, 1, { precisionPoints: 5 });
       const edges2 = new FastEdgesGeometry(geo, 1, { precisionPoints: 5 });
 
-      expect(edges1.attributes.position.array).toStrictEqual(
-        edges2.attributes.position.array,
-      );
+      expect(edges1.attributes.position.array).toStrictEqual(edges2.attributes.position.array);
     });
 
     it("should work with zero precision", () => {
@@ -136,17 +130,11 @@ describe("FastEdgesGeometry", () => {
         precisionPoints: 10,
       });
 
-      expect(
-        lowPrecisionEdges.attributes.position.array.length,
-      ).toBeGreaterThan(0);
-      expect(
-        highPrecisionEdges.attributes.position.array.length,
-      ).toBeGreaterThan(0);
+      expect(lowPrecisionEdges.attributes.position.array.length).toBeGreaterThan(0);
+      expect(highPrecisionEdges.attributes.position.array.length).toBeGreaterThan(0);
 
       // High precision should typically produce more accurate results for small geometries
-      expect(
-        highPrecisionEdges.attributes.position.array.length,
-      ).toBeGreaterThanOrEqual(
+      expect(highPrecisionEdges.attributes.position.array.length).toBeGreaterThanOrEqual(
         lowPrecisionEdges.attributes.position.array.length,
       );
     });
@@ -162,12 +150,8 @@ describe("FastEdgesGeometry", () => {
         precisionPoints: 6,
       });
 
-      expect(
-        lowPrecisionEdges.attributes.position.array.length,
-      ).toBeGreaterThan(0);
-      expect(
-        defaultPrecisionEdges.attributes.position.array.length,
-      ).toBeGreaterThan(0);
+      expect(lowPrecisionEdges.attributes.position.array.length).toBeGreaterThan(0);
+      expect(defaultPrecisionEdges.attributes.position.array.length).toBeGreaterThan(0);
 
       // For large geometries, lower precision should work fine
       expect(lowPrecisionEdges.attributes.position.array.length).toBe(
@@ -220,12 +204,8 @@ describe("FastEdgesGeometry", () => {
         precisionPoints: 8,
       });
 
-      expect(
-        lowPrecisionEdges.attributes.position.array.length,
-      ).toBeGreaterThan(0);
-      expect(
-        highPrecisionEdges.attributes.position.array.length,
-      ).toBeGreaterThan(0);
+      expect(lowPrecisionEdges.attributes.position.array.length).toBeGreaterThan(0);
+      expect(highPrecisionEdges.attributes.position.array.length).toBeGreaterThan(0);
     });
 
     it("should work with seed and precisionPoints together", () => {
@@ -245,14 +225,10 @@ describe("FastEdgesGeometry", () => {
       });
 
       // Same precision and seed should produce identical results
-      expect(edges1.attributes.position.array).toStrictEqual(
-        edges2.attributes.position.array,
-      );
+      expect(edges1.attributes.position.array).toStrictEqual(edges2.attributes.position.array);
 
       // Different seed might produce different results (depending on geometry)
-      expect(edges1.attributes.position.array.length).toBe(
-        edges3.attributes.position.array.length,
-      );
+      expect(edges1.attributes.position.array.length).toBe(edges3.attributes.position.array.length);
     });
   });
 
@@ -306,15 +282,9 @@ describe("FastEdgesGeometry", () => {
       });
 
       // All should produce valid results
-      expect(
-        lowPrecisionEdges.attributes.position.array.length,
-      ).toBeGreaterThan(0);
-      expect(
-        defaultPrecisionEdges.attributes.position.array.length,
-      ).toBeGreaterThan(0);
-      expect(
-        highPrecisionEdges.attributes.position.array.length,
-      ).toBeGreaterThan(0);
+      expect(lowPrecisionEdges.attributes.position.array.length).toBeGreaterThan(0);
+      expect(defaultPrecisionEdges.attributes.position.array.length).toBeGreaterThan(0);
+      expect(highPrecisionEdges.attributes.position.array.length).toBeGreaterThan(0);
 
       // Default precision should match standard EdgesGeometry most closely
       expect(defaultPrecisionEdges.attributes.position.array.length).toBe(

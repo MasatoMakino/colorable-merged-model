@@ -61,9 +61,7 @@ const addBoxAll = async (
   for (let x = 0; x < n; x++) {
     for (let y = 0; y < n; y++) {
       for (let z = 0; z < n; z++) {
-        promises.push(
-          addBoxModelAndColor(n, x, y, z, view, bodyColors, edgeColors),
-        );
+        promises.push(addBoxModelAndColor(n, x, y, z, view, bodyColors, edgeColors));
       }
     }
   }

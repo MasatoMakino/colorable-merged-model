@@ -28,9 +28,7 @@ export class ColorableMergedBodyMaterial extends ColorableMergedMaterial {
       colors.getSize(),
     );
 
-    this.uniforms = ColorableMergedBodyMaterial.getBasicUniforms(
-      colors.getSize(),
-    );
+    this.uniforms = ColorableMergedBodyMaterial.getBasicUniforms(colors.getSize());
     this.transparent = true;
     this.blending = param?.blending ?? NormalBlending;
     this.side = param?.side ?? FrontSide;

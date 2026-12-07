@@ -1,10 +1,7 @@
 import { ShaderMaterial, type ShaderMaterialParameters, Vector4 } from "three";
 import type { IColorableMergedMaterial } from "./IColorableMergedMaterial.js";
 
-export class ColorableMergedMaterial
-  extends ShaderMaterial
-  implements IColorableMergedMaterial
-{
+export class ColorableMergedMaterial extends ShaderMaterial implements IColorableMergedMaterial {
   readonly isColorableMergedMaterial: boolean = true;
 
   constructor(param: ShaderMaterialParameters, colorsLength: number) {
@@ -23,9 +20,7 @@ export class ColorableMergedMaterial
     };
   };
   static getColorUniform(colorLength: number) {
-    const colors = new Array(colorLength)
-      .fill(0)
-      .map(() => new Vector4(1, 1, 1, 0.5));
+    const colors = Array.from({ length: colorLength }, () => new Vector4(1, 1, 1, 0.5));
     return {
       colors: { value: colors },
     };

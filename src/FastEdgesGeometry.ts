@@ -88,8 +88,8 @@ export class FastEdgesGeometry extends BufferGeometry {
     // directly; materialize a packed copy once and share the hot loop.
     let position: ArrayLike<number>;
     const isInterleaved =
-      (positionAttr as { isInterleavedBufferAttribute?: boolean })
-        .isInterleavedBufferAttribute === true;
+      (positionAttr as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute ===
+      true;
     if (isInterleaved || positionAttr.normalized) {
       const packed = new Float64Array(positionCount * 3);
       for (let v = 0; v < positionCount; v++) {
@@ -114,8 +114,7 @@ export class FastEdgesGeometry extends BufferGeometry {
 
     const faceCount = (indexCount / 3) | 0;
 
-    const useScratch =
-      indexCount <= SCRATCH_MAX_COUNT && positionCount <= SCRATCH_MAX_COUNT;
+    const useScratch = indexCount <= SCRATCH_MAX_COUNT && positionCount <= SCRATCH_MAX_COUNT;
 
     let welded: Int32Array;
     let qx: Float64Array;
@@ -135,13 +134,11 @@ export class FastEdgesGeometry extends BufferGeometry {
     let vertexBuffer: Float32Array;
 
     if (useScratch) {
-      if (sWelded.length < positionCount)
-        sWelded = new Int32Array(positionCount);
+      if (sWelded.length < positionCount) sWelded = new Int32Array(positionCount);
       if (sQx.length < positionCount) sQx = new Float64Array(positionCount);
       if (sQy.length < positionCount) sQy = new Float64Array(positionCount);
       if (sQz.length < positionCount) sQz = new Float64Array(positionCount);
-      if (sWeldTable.length < weldCapacity)
-        sWeldTable = new Int32Array(weldCapacity);
+      if (sWeldTable.length < weldCapacity) sWeldTable = new Int32Array(weldCapacity);
       if (sTableKeyA.length < capacity) sTableKeyA = new Uint32Array(capacity);
       if (sTableKeyB.length < capacity) sTableKeyB = new Uint32Array(capacity);
       if (sTableSlots.length < capacity) sTableSlots = new Int32Array(capacity);
@@ -294,8 +291,7 @@ export class FastEdgesGeometry extends BufferGeometry {
       // --- edge (i0 -> i1) ---
       {
         let foundSlot = -1;
-        let probe =
-          (Math.imul(id1, 0x85ebca77) ^ Math.imul(id0, 0xc2b2ae3d)) & mask;
+        let probe = (Math.imul(id1, 0x85ebca77) ^ Math.imul(id0, 0xc2b2ae3d)) & mask;
         while (true) {
           const s = tableSlots[probe];
           if (s === -1) break;
@@ -310,9 +306,7 @@ export class FastEdgesGeometry extends BufferGeometry {
           edgeAlive[foundSlot] = 0;
           const f = edgeFace[foundSlot];
           const dotProduct =
-            nx * Math.fround(faceNX[f]) +
-            ny * Math.fround(faceNY[f]) +
-            nz * Math.fround(faceNZ[f]);
+            nx * Math.fround(faceNX[f]) + ny * Math.fround(faceNY[f]) + nz * Math.fround(faceNZ[f]);
           if (dotProduct <= thresholdDot) {
             vertexBuffer[writeIndex++] = x0;
             vertexBuffer[writeIndex++] = y0;
@@ -323,8 +317,7 @@ export class FastEdgesGeometry extends BufferGeometry {
           }
         } else {
           let target = -1;
-          probe =
-            (Math.imul(id0, 0x85ebca77) ^ Math.imul(id1, 0xc2b2ae3d)) & mask;
+          probe = (Math.imul(id0, 0x85ebca77) ^ Math.imul(id1, 0xc2b2ae3d)) & mask;
           while (true) {
             const s = tableSlots[probe];
             if (s === -1) {
@@ -356,8 +349,7 @@ export class FastEdgesGeometry extends BufferGeometry {
       // --- edge (i1 -> i2) ---
       {
         let foundSlot = -1;
-        let probe =
-          (Math.imul(id2, 0x85ebca77) ^ Math.imul(id1, 0xc2b2ae3d)) & mask;
+        let probe = (Math.imul(id2, 0x85ebca77) ^ Math.imul(id1, 0xc2b2ae3d)) & mask;
         while (true) {
           const s = tableSlots[probe];
           if (s === -1) break;
@@ -372,9 +364,7 @@ export class FastEdgesGeometry extends BufferGeometry {
           edgeAlive[foundSlot] = 0;
           const f = edgeFace[foundSlot];
           const dotProduct =
-            nx * Math.fround(faceNX[f]) +
-            ny * Math.fround(faceNY[f]) +
-            nz * Math.fround(faceNZ[f]);
+            nx * Math.fround(faceNX[f]) + ny * Math.fround(faceNY[f]) + nz * Math.fround(faceNZ[f]);
           if (dotProduct <= thresholdDot) {
             vertexBuffer[writeIndex++] = x1;
             vertexBuffer[writeIndex++] = y1;
@@ -385,8 +375,7 @@ export class FastEdgesGeometry extends BufferGeometry {
           }
         } else {
           let target = -1;
-          probe =
-            (Math.imul(id1, 0x85ebca77) ^ Math.imul(id2, 0xc2b2ae3d)) & mask;
+          probe = (Math.imul(id1, 0x85ebca77) ^ Math.imul(id2, 0xc2b2ae3d)) & mask;
           while (true) {
             const s = tableSlots[probe];
             if (s === -1) {
@@ -416,8 +405,7 @@ export class FastEdgesGeometry extends BufferGeometry {
       // --- edge (i2 -> i0) ---
       {
         let foundSlot = -1;
-        let probe =
-          (Math.imul(id0, 0x85ebca77) ^ Math.imul(id2, 0xc2b2ae3d)) & mask;
+        let probe = (Math.imul(id0, 0x85ebca77) ^ Math.imul(id2, 0xc2b2ae3d)) & mask;
         while (true) {
           const s = tableSlots[probe];
           if (s === -1) break;
@@ -432,9 +420,7 @@ export class FastEdgesGeometry extends BufferGeometry {
           edgeAlive[foundSlot] = 0;
           const f = edgeFace[foundSlot];
           const dotProduct =
-            nx * Math.fround(faceNX[f]) +
-            ny * Math.fround(faceNY[f]) +
-            nz * Math.fround(faceNZ[f]);
+            nx * Math.fround(faceNX[f]) + ny * Math.fround(faceNY[f]) + nz * Math.fround(faceNZ[f]);
           if (dotProduct <= thresholdDot) {
             vertexBuffer[writeIndex++] = x2;
             vertexBuffer[writeIndex++] = y2;
@@ -445,8 +431,7 @@ export class FastEdgesGeometry extends BufferGeometry {
           }
         } else {
           let target = -1;
-          probe =
-            (Math.imul(id2, 0x85ebca77) ^ Math.imul(id0, 0xc2b2ae3d)) & mask;
+          probe = (Math.imul(id2, 0x85ebca77) ^ Math.imul(id0, 0xc2b2ae3d)) & mask;
           while (true) {
             const s = tableSlots[probe];
             if (s === -1) {
@@ -510,13 +495,7 @@ export class FastEdgesGeometry extends BufferGeometry {
    * @param mask - The mask value to be applied.
    * @returns The transformed number as a result of the Tausworthe algorithm.
    */
-  static taus(
-    z: number,
-    s1: number,
-    s2: number,
-    s3: number,
-    mask: number,
-  ): number {
+  static taus(z: number, s1: number, s2: number, s3: number, mask: number): number {
     const u32 = (n: number) => n >>> 0;
     return u32(((z & mask) << s1) ^ (((z << s2) ^ z) >>> s3));
   }
@@ -534,12 +513,7 @@ export class FastEdgesGeometry extends BufferGeometry {
    * @param seed - The seed value for the hash. Defaults to 255 if not provided.
    * @returns The computed hash value.
    */
-  static hybridtaus(
-    x: number,
-    y: number,
-    z: number,
-    seed: number = 255,
-  ): number {
+  static hybridtaus(x: number, y: number, z: number, seed: number = 255): number {
     const u32 = (n: number) => n >>> 0;
 
     x = FastEdgesGeometry.taus(x, 13, 19, 12, 0xfffffffe);

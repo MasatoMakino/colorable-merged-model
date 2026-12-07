@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 import { ColorableMergedView } from "../src";
 
 describe("getGeometryID: ReDoS resistance", () => {
@@ -12,12 +12,8 @@ describe("getGeometryID: ReDoS resistance", () => {
     return `${"a_".repeat(n)}X`;
   };
 
-  test(
-    "should reject malicious input quickly (100,000 underscores)",
-    { timeout: 100 },
-    () => {
-      const input = generateMaliciousInput(100000);
-      expect(() => view.getGeometryID(input)).toThrow();
-    },
-  );
+  test("should reject malicious input quickly (100,000 underscores)", { timeout: 100 }, () => {
+    const input = generateMaliciousInput(100000);
+    expect(() => view.getGeometryID(input)).toThrow();
+  });
 });

@@ -11,13 +11,9 @@ import {
 import { ColorableMergedView } from "../ColorableMergedView.js";
 import type { TweenableColorMap } from "../TweenableColorMap.js";
 import { ColorableMergedBodyNodeMaterial } from "./ColorableMergedBodyNodeMaterial.js";
-import type {
-  ColorableMergedEdgeMaterialParam,
-  IColorableMergedNodeMaterial,
-} from "./index.js";
+import type { ColorableMergedEdgeMaterialParam, IColorableMergedNodeMaterial } from "./index.js";
 
-export interface ColorableMergedEdgeNodeMaterialParam
-  extends ColorableMergedEdgeMaterialParam {
+export interface ColorableMergedEdgeNodeMaterialParam extends ColorableMergedEdgeMaterialParam {
   colorSpace?: ColorSpace;
   applyGammaToAlpha?: boolean;
 }
@@ -44,13 +40,10 @@ export class ColorableMergedEdgeNodeMaterial
           このMaterialに紐づけられたTweenableColoMapには1つもTweenableColorが登録されていません。`);
     }
 
-    this.indexedColors = ColorableMergedBodyNodeMaterial.initColorUniformArray(
-      colors.getSize(),
+    this.indexedColors = ColorableMergedBodyNodeMaterial.initColorUniformArray(colors.getSize());
+    this.uniformsColorArray = ColorableMergedBodyNodeMaterial.initUniformsColorArray(
+      this.indexedColors,
     );
-    this.uniformsColorArray =
-      ColorableMergedBodyNodeMaterial.initUniformsColorArray(
-        this.indexedColors,
-      );
 
     this.depthWrite = param?.depthWrite ?? true;
     this.transparent = true;

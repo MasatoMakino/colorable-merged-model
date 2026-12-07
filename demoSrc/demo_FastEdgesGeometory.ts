@@ -120,12 +120,7 @@ const onDomContentsLoaded = async () => {
   });
   gui.add({ runFullBenchmark }, "runFullBenchmark").name("Run Full Benchmark");
   const regenerateEdges = () => {
-    const geometry = new TorusKnotGeometry(
-      10,
-      3,
-      obj.tubularSegments,
-      obj.radialSegments,
-    );
+    const geometry = new TorusKnotGeometry(10, 3, obj.tubularSegments, obj.radialSegments);
     const { edges, fastEdges } = generateEdges(geometry, obj.thresholdAngle);
     edgesMesh.geometry.dispose();
     fastEdgesMesh.geometry.dispose();
@@ -134,10 +129,7 @@ const onDomContentsLoaded = async () => {
   };
 };
 
-const generateEdges = (
-  geometry: BufferGeometry,
-  thresholdAngle: number = 1,
-) => {
+const generateEdges = (geometry: BufferGeometry, thresholdAngle: number = 1) => {
   const startEdges = performance.now();
   const edges = new EdgesGeometry(geometry, thresholdAngle);
   const endEdges = performance.now();
@@ -157,9 +149,7 @@ const generateEdges = (
       `🚫 FastEdgesGeometry is slower than EdgesGeometry. FastEdgesGeometry is ${timeEdges / time} times slower than EdgesGeometry.`,
     );
   } else {
-    console.log(
-      `👍 FastEdgesGeometry is ${timeEdges / time} times faster than EdgesGeometry.`,
-    );
+    console.log(`👍 FastEdgesGeometry is ${timeEdges / time} times faster than EdgesGeometry.`);
   }
 
   return { edges, fastEdges };

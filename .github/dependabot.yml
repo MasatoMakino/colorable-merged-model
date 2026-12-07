@@ -19,9 +19,11 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      # The vitest sub-packages require the exact vitest version.
-      vitest:
+      # vite-plus pins vitest and its sub-packages to exact versions.
+      vite-plus:
         patterns:
+          - "vite-plus"
+          - "@voidzero-dev/*"
           - "vitest"
           - "@vitest/*"
 

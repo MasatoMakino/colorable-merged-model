@@ -151,3 +151,4 @@ AGENTS.override.md
 
 # Git worktrees of Claude Code (each has its own DevContainer)
 .claude/worktrees/
+.vitest/
