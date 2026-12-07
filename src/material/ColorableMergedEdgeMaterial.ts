@@ -19,9 +19,7 @@ export class ColorableMergedEdgeMaterial extends ColorableMergedMaterial {
       colors.getSize(),
     );
 
-    this.uniforms = ColorableMergedEdgeMaterial.getBasicUniforms(
-      colors.getSize(),
-    );
+    this.uniforms = ColorableMergedEdgeMaterial.getBasicUniforms(colors.getSize());
     this.depthWrite = param?.depthWrite ?? true;
     this.transparent = true;
 

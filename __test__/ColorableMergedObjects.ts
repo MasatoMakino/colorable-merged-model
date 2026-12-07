@@ -1,10 +1,6 @@
 import { BoxGeometry, Group } from "three";
-import { describe, expect, test } from "vitest";
-import {
-  type ColorableMergedBody,
-  type ColorableMergedEdge,
-  TweenableColorMap,
-} from "../src";
+import { describe, expect, test } from "vite-plus/test";
+import { type ColorableMergedBody, type ColorableMergedEdge, TweenableColorMap } from "../src";
 
 export const testColorableMergedObjects = (
   target: ColorableMergedBody | ColorableMergedEdge,
@@ -18,11 +14,7 @@ export const testColorableMergedObjects = (
 
     test("merge() keeps the added geometry and builds the merged geometry", async () => {
       const colorMap = new TweenableColorMap("colors");
-      await target.geometryMerger.add(
-        new BoxGeometry(1, 1, 1, 1, 1, 1),
-        colorMap,
-        1,
-      );
+      await target.geometryMerger.add(new BoxGeometry(1, 1, 1, 1, 1, 1), colorMap, 1);
       await target.geometryMerger.merge();
       expect(target.geometryMerger.geometries.length).toStrictEqual(1);
       expect(target.geometry).not.toBeUndefined();
@@ -39,11 +31,7 @@ export const testColorableMergedObjects = (
     test("add() after clearSourceGeometries() rejects, because the released merger can no longer produce a complete merge result", async () => {
       const colorMap = new TweenableColorMap("colors");
       await expect(
-        target.geometryMerger.add(
-          new BoxGeometry(1, 1, 1, 1, 1, 1),
-          colorMap,
-          2,
-        ),
+        target.geometryMerger.add(new BoxGeometry(1, 1, 1, 1, 1, 1), colorMap, 2),
       ).rejects.toThrow();
     });
 

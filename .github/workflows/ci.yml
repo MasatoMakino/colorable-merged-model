@@ -32,6 +32,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check TypeScript
         run: pnpm exec tsc --noEmit
-      - name: Run Biome
-        run: pnpm exec biome ci .
+      - name: Run Vite+ check
+        run: pnpm run lint
       - run: pnpm exec vitest --run

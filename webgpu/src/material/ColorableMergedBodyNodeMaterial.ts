@@ -1,11 +1,5 @@
 import type { TweenableColor } from "@masatomakino/tweenable-color";
-import {
-  Color,
-  type ColorSpace,
-  FrontSide,
-  NormalBlending,
-  Vector4,
-} from "three";
+import { Color, type ColorSpace, FrontSide, NormalBlending, Vector4 } from "three";
 import {
   attribute,
   MeshBasicNodeMaterial,
@@ -17,13 +11,9 @@ import {
 } from "three/src/nodes/Nodes.js";
 import { ColorableMergedView } from "../ColorableMergedView.js";
 import type { TweenableColorMap } from "../TweenableColorMap.js";
-import type {
-  ColorableMergedBodyMaterialParam,
-  IColorableMergedNodeMaterial,
-} from "./index.js";
+import type { ColorableMergedBodyMaterialParam, IColorableMergedNodeMaterial } from "./index.js";
 
-export interface ColorableMergedNodeBodyMaterialParam
-  extends ColorableMergedBodyMaterialParam {
+export interface ColorableMergedNodeBodyMaterialParam extends ColorableMergedBodyMaterialParam {
   colorSpace?: ColorSpace;
   applyGammaToAlpha?: boolean;
 }
@@ -50,13 +40,10 @@ export class ColorableMergedBodyNodeMaterial
           このMaterialに紐づけられたTweenableColoMapには1つもTweenableColorが登録されていません。`);
     }
 
-    this.indexedColors = ColorableMergedBodyNodeMaterial.initColorUniformArray(
-      colors.getSize(),
+    this.indexedColors = ColorableMergedBodyNodeMaterial.initColorUniformArray(colors.getSize());
+    this.uniformsColorArray = ColorableMergedBodyNodeMaterial.initUniformsColorArray(
+      this.indexedColors,
     );
-    this.uniformsColorArray =
-      ColorableMergedBodyNodeMaterial.initUniformsColorArray(
-        this.indexedColors,
-      );
 
     const colorElement = this.uniformsColorArray.element(
       attribute(ColorableMergedView.MODEL_INDEX) as unknown as number,
@@ -130,12 +117,7 @@ export class ColorableMergedBodyNodeMaterial
 
     if (colorSpace != null && colorSpace !== "") {
       colorTransform ??= new Color();
-      colorTransform.setRGB(
-        colorAttribute[0],
-        colorAttribute[1],
-        colorAttribute[2],
-        colorSpace,
-      );
+      colorTransform.setRGB(colorAttribute[0], colorAttribute[1], colorAttribute[2], colorSpace);
       targetVec4.setX(colorTransform.r);
       targetVec4.setY(colorTransform.g);
       targetVec4.setZ(colorTransform.b);

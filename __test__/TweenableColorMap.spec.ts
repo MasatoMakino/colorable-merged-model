@@ -1,12 +1,8 @@
 import { TweenableColorTicker } from "@masatomakino/tweenable-color";
 import * as TWEEN from "@tweenjs/tween.js";
 import { BoxGeometry, type ShaderMaterial } from "three";
-import { describe, expect, test } from "vitest";
-import {
-  ColorableMergedBody,
-  ColorableMergedBodyMaterial,
-  TweenableColorMap,
-} from "../src";
+import { describe, expect, test } from "vite-plus/test";
+import { ColorableMergedBody, ColorableMergedBodyMaterial, TweenableColorMap } from "../src";
 
 describe("TweenableColorMap", () => {
   const generateNewColorMap = () => {

@@ -1,5 +1,5 @@
 import { BoxGeometry, PlaneGeometry } from "three";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 import { readGeometryCount } from "../src/index.js";
 
 describe("MergedModelUtil", () => {

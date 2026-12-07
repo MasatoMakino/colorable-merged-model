@@ -2,7 +2,24 @@
   "name": "@masatomakino/colorable-merged-model",
   "version": "0.7.4",
   "description": "Mesh and Edge lines in three.js that can change color after geometry is merged",
+  "keywords": [
+    "three.js"
+  ],
+  "homepage": "https://github.com/MasatoMakino/colorable-merged-model#readme",
+  "bugs": {
+    "url": "https://github.com/MasatoMakino/colorable-merged-model/issues"
+  },
+  "license": "MIT",
+  "author": "MasatoMakino <makino.masato.g@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MasatoMakino/colorable-merged-model.git"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
+  "types": "dist/index.d.ts",
   "exports": {
     ".": {
       "default": {
@@ -11,53 +28,36 @@
       }
     }
   },
-  "types": "dist/index.d.ts",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/MasatoMakino/colorable-merged-model.git"
-  },
-  "files": [
-    "dist"
-  ],
-  "author": "MasatoMakino <makino.masato.g@gmail.com>",
-  "license": "MIT",
-  "bugs": {
-    "url": "https://github.com/MasatoMakino/colorable-merged-model/issues"
-  },
-  "homepage": "https://github.com/MasatoMakino/colorable-merged-model#readme",
-  "peerDependencies": {
-    "@masatomakino/tweenable-color": "0.1.0 - 0.4.x",
-    "eventemitter3": "^5.0.1",
-    "three": ">=0.167.0 <1.0.0"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "2.4.4",
-    "@masatomakino/demo-showcase": "^0.1.4",
-    "@masatomakino/tweenable-color": "^0.4.0",
-    "@tweenjs/tween.js": "25.0.0",
-    "@types/color": "^4.2.0",
-    "@types/three": "^0.187.0",
-    "@vitest/coverage-istanbul": "5.1.2",
-    "jsdom": "^31.0.1",
-    "lil-gui": "^0.21.0",
-    "three": "^0.187.0",
-    "typescript": "^7.0.2",
-    "vitest": "5.1.2"
-  },
   "scripts": {
-    "test": "vitest --run",
-    "coverage": "vitest --run --coverage",
-    "pre-commit": "biome check --write --no-errors-on-unmatched --files-ignore-unknown=true",
+    "test": "vp test --run",
+    "coverage": "vp test --run --coverage",
+    "pre-commit": "vp check --fix --no-error-on-unmatched-pattern",
     "buildTS": "tsc",
     "start:dev": "pnpm run server & pnpm run watch:tsc",
     "build": "pnpm run buildTS & pnpm run demo",
     "demo": "demo-showcase build --distDir ./docs/demo",
     "server": "demo-showcase dev --host 0.0.0.0 --port 3456",
     "watch:tsc": "tsc -W --incremental",
-    "lint": "biome check ."
+    "lint": "vp check"
   },
-  "keywords": [
-    "three.js"
-  ],
+  "devDependencies": {
+    "@masatomakino/demo-showcase": "^0.1.4",
+    "@masatomakino/tweenable-color": "^0.4.0",
+    "@tweenjs/tween.js": "25.0.0",
+    "@types/color": "^4.2.0",
+    "@types/three": "^0.187.0",
+    "@vitest/coverage-istanbul": "catalog:",
+    "jsdom": "^31.0.1",
+    "lil-gui": "^0.21.0",
+    "three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@masatomakino/tweenable-color": "0.1.0 - 0.4.x",
+    "eventemitter3": "^5.0.1",
+    "three": ">=0.167.0 <1.0.0"
+  },
   "packageManager": "pnpm@12.16.1"
 }

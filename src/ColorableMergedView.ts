@@ -61,10 +61,7 @@ export class ColorableMergedView extends Group {
   }
 
   public async merge() {
-    await Promise.all([
-      this.body?.geometryMerger.merge(),
-      this.edge?.geometryMerger.merge(),
-    ]);
+    await Promise.all([this.body?.geometryMerger.merge(), this.edge?.geometryMerger.merge()]);
   }
 
   /**

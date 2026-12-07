@@ -1,9 +1,6 @@
 import GUI from "lil-gui";
 import type { ColorSpace } from "three";
-import type {
-  ColorableMergedBodyNodeMaterial,
-  ColorableMergedView,
-} from "../src/index.js";
+import type { ColorableMergedBodyNodeMaterial, ColorableMergedView } from "../src/index.js";
 import { ColorSwitcher } from "./ColorSwitcher.js";
 import { generateModel } from "./GenarateModel.js";
 import { generateWebGPUScene } from "./GenerateScene.js";
@@ -23,12 +20,7 @@ const onDomContentsLoaded = async () => {
   const matEdge = model.edge?.material as ColorableMergedBodyNodeMaterial;
   const mats = [matBody, matEdge];
   gui
-    .add(setting, "colorSpace", [
-      "srgb",
-      "srgb-linear",
-      "display-p3",
-      "display-p3-linear",
-    ])
+    .add(setting, "colorSpace", ["srgb", "srgb-linear", "display-p3", "display-p3-linear"])
     .onChange((value) => {
       mats.forEach((mat) => {
         mat.colorSpace = value;

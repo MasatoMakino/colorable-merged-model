@@ -1,5 +1,5 @@
 import { BoxGeometry } from "three";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 import { ColorableMergedView, TweenableColorMap } from "../src";
 
 describe("ColorableMergedView", () => {
@@ -31,16 +31,8 @@ describe("ColorableMergedView", () => {
     const view = generateView();
     const bodyMap = new TweenableColorMap("colors");
     const edgeMap = new TweenableColorMap("colors");
-    await view.body?.geometryMerger.add(
-      new BoxGeometry(1, 1, 1, 1, 1, 1),
-      bodyMap,
-      1,
-    );
-    await view.edge?.geometryMerger.add(
-      new BoxGeometry(1, 1, 1, 1, 1, 1),
-      edgeMap,
-      1,
-    );
+    await view.body?.geometryMerger.add(new BoxGeometry(1, 1, 1, 1, 1, 1), bodyMap, 1);
+    await view.edge?.geometryMerger.add(new BoxGeometry(1, 1, 1, 1, 1, 1), edgeMap, 1);
 
     await view.merge();
     expect(view.body?.geometryMerger.object3D).not.toBeUndefined();
@@ -51,16 +43,8 @@ describe("ColorableMergedView", () => {
     const view = new ColorableMergedView({});
     const bodyMap = new TweenableColorMap("colors");
     const edgeMap = new TweenableColorMap("colors");
-    await view.body?.geometryMerger.add(
-      new BoxGeometry(1, 1, 1, 1, 1, 1),
-      bodyMap,
-      1,
-    );
-    await view.edge?.geometryMerger.add(
-      new BoxGeometry(1, 1, 1, 1, 1, 1),
-      edgeMap,
-      1,
-    );
+    await view.body?.geometryMerger.add(new BoxGeometry(1, 1, 1, 1, 1, 1), bodyMap, 1);
+    await view.edge?.geometryMerger.add(new BoxGeometry(1, 1, 1, 1, 1, 1), edgeMap, 1);
 
     await view.merge();
     expect(view.body).toBeUndefined();
@@ -71,16 +55,8 @@ describe("ColorableMergedView", () => {
     const view = generateView();
     const bodyMap = new TweenableColorMap("colors");
     const edgeMap = new TweenableColorMap("colors");
-    await view.body?.geometryMerger.add(
-      new BoxGeometry(1, 1, 1, 1, 1, 1),
-      bodyMap,
-      1,
-    );
-    await view.edge?.geometryMerger.add(
-      new BoxGeometry(1, 1, 1, 1, 1, 1),
-      edgeMap,
-      1,
-    );
+    await view.body?.geometryMerger.add(new BoxGeometry(1, 1, 1, 1, 1, 1), bodyMap, 1);
+    await view.edge?.geometryMerger.add(new BoxGeometry(1, 1, 1, 1, 1, 1), edgeMap, 1);
     await view.merge();
 
     view.clearSourceGeometries();

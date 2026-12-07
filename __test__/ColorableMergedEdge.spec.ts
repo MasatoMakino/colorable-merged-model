@@ -1,4 +1,4 @@
-import { describe } from "vitest";
+import { describe } from "vite-plus/test";
 import { ColorableMergedEdge } from "../src";
 import { testColorableMergedObjects } from "./ColorableMergedObjects";
 
@@ -10,8 +10,5 @@ describe("ColorableMergedEdge", () => {
     color: [1, 1, 1, 1],
     useFastEdgesGeometry: true,
   });
-  testColorableMergedObjects(
-    edgeFast,
-    "ColorableMergedEdge (FastEdgesGeometry)",
-  );
+  testColorableMergedObjects(edgeFast, "ColorableMergedEdge (FastEdgesGeometry)");
 });

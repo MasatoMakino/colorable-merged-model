@@ -15,18 +15,13 @@ import {
  * add, convert, merge の3つの手順でジオメトリをマージする。
  * マージされたジオメトリは、コンストラクタで渡されたObject3Dに返される。
  */
-export class GeometryMerger<
-  Option extends ColorableMergedBodyParam | ColorableMergedEdgeParam,
-> {
+export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableMergedEdgeParam> {
   readonly object3D: ColorableMergedBody | ColorableMergedEdge;
   readonly option: Option;
   readonly geometries: BufferGeometry[] = [];
   private isSourceReleased = false;
 
-  constructor(
-    object3D: ColorableMergedBody | ColorableMergedEdge,
-    option: Option,
-  ) {
+  constructor(object3D: ColorableMergedBody | ColorableMergedEdge, option: Option) {
     this.object3D = object3D;
     this.option = option;
   }
@@ -47,11 +42,7 @@ export class GeometryMerger<
     this.isSourceReleased = true;
   }
 
-  public async add(
-    geometry: BufferGeometry,
-    colorMap: TweenableColorMap,
-    index: number,
-  ) {
+  public async add(geometry: BufferGeometry, colorMap: TweenableColorMap, index: number) {
     this.assertSourceAvailable();
     const convertedGeometry = await this.convert(geometry);
     const uniformIndex = colorMap.getUniformIndex(index);
@@ -91,8 +82,6 @@ export class GeometryMerger<
       return;
     }
 
-    this.object3D.geometry = BufferGeometryUtils.mergeGeometries(
-      this.geometries,
-    );
+    this.object3D.geometry = BufferGeometryUtils.mergeGeometries(this.geometries);
   }
 }

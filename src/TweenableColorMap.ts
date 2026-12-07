@@ -1,7 +1,4 @@
-import {
-  TweenableColor,
-  TweenableColorTicker,
-} from "@masatomakino/tweenable-color";
+import { TweenableColor, TweenableColorTicker } from "@masatomakino/tweenable-color";
 import { Easing } from "@tweenjs/tween.js";
 import { EventEmitter } from "eventemitter3";
 import type { ShaderMaterial, Vector4 } from "three";
@@ -46,9 +43,7 @@ export class TweenableColorMap extends EventEmitter {
   }
 
   getUniformIndex(id: number): number {
-    return [...this.colors.keys()].indexOf(
-      TweenableColorMap.getColorMapKey(id),
-    );
+    return [...this.colors.keys()].indexOf(TweenableColorMap.getColorMapKey(id));
   }
 
   getUniformIndexFromColor(color: TweenableColor): number {
@@ -112,8 +107,7 @@ export class TweenableColorMap extends EventEmitter {
     //   return;
     // }
 
-    const colorUniform = this.material.uniforms[this.uniformName]
-      .value as Vector4[];
+    const colorUniform = this.material.uniforms[this.uniformName].value as Vector4[];
     if (colorUniform == null) {
       console.error(
         `対象のマテリアルに、${this.uniformName}という名前のuniformが存在しません。${this.material.name}のuniform生成処理にこの名前のuniformを追加してください。`,
