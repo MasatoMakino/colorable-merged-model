@@ -11,16 +11,12 @@ export const testColorableMergedObjects = (
   targetName: string,
 ) => {
   describe(`${targetName} generate test`, () => {
-    test("constructor", () => {
-      expect(target).toBeTruthy();
-    });
-
-    test("generate empty body or edge", async () => {
+    test("merge() with no added geometry resolves and keeps no source geometry", async () => {
       await target.geometryMerger.merge();
       expect(target.geometryMerger.geometries.length).toStrictEqual(0);
     });
 
-    test("generate", async () => {
+    test("merge() keeps the added geometry and builds the merged geometry", async () => {
       const colorMap = new TweenableColorMap("colors");
       await target.geometryMerger.add(
         new BoxGeometry(1, 1, 1, 1, 1, 1),
@@ -32,7 +28,7 @@ export const testColorableMergedObjects = (
       expect(target.geometry).not.toBeUndefined();
     });
 
-    // The tests below share the target merged by "generate" and run in order:
+    // The tests below share the target merged by the test above and run in order:
     // the release happens once, and the following two observe that state.
     test("clearSourceGeometries() drops the pre-merge geometries but keeps the merged result usable", () => {
       target.geometryMerger.clearSourceGeometries();

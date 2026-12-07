@@ -10,39 +10,24 @@ describe("ColorableMergedView", () => {
     });
   };
 
-  test("constructor", () => {
-    const view = generateView();
-    expect(view).toBeTruthy();
-  });
-
-  test("view with no geometry added, body and edge should be undefined.", async () => {
+  test("a view without bodyOption and edgeOption has no body and no edge", async () => {
     const view = new ColorableMergedView({});
-    expect(view).toBeTruthy();
     expect(view.body).toBeUndefined();
     expect(view.edge).toBeUndefined();
   });
 
-  test("geometry id", () => {
+  test("getGeometryID() reads the id from a name of the form prefix_category_id", () => {
     const view = generateView();
     const id = view.getGeometryID("test_1_2");
     expect(id).toStrictEqual(2);
   });
 
-  test("geometry id invalid", () => {
+  test("getGeometryID() throws for a name without the id part", () => {
     const view = generateView();
     expect(() => view.getGeometryID("test_1")).toThrowError();
   });
 
-  test("switch geometry id generator", () => {
-    const view = generateView();
-    view.getGeometryID = (name: string): number => {
-      const match = name.match(/^[^_]+_(\d+)$/);
-      return Number(match?.[1]);
-    };
-    expect(view.getGeometryID("test_1")).toStrictEqual(1);
-  });
-
-  test("add geometry", async () => {
+  test("merge() builds the object3D of the body and the edge", async () => {
     const view = generateView();
     const bodyMap = new TweenableColorMap("colors");
     const edgeMap = new TweenableColorMap("colors");
@@ -62,7 +47,7 @@ describe("ColorableMergedView", () => {
     expect(view.edge?.geometryMerger.object3D).not.toBeUndefined();
   });
 
-  test("add geometry with no options", async () => {
+  test("merge() of a view without body and edge resolves", async () => {
     const view = new ColorableMergedView({});
     const bodyMap = new TweenableColorMap("colors");
     const edgeMap = new TweenableColorMap("colors");
