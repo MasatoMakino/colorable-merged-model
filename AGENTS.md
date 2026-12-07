@@ -51,7 +51,7 @@ devcontainer exec --workspace-folder . pnpm run coverage
 # Start development server with file watching
 devcontainer exec --workspace-folder . pnpm run start:dev
 
-# Build everything (TypeScript, docs, demo)
+# Build everything (TypeScript, demo)
 devcontainer exec --workspace-folder . pnpm run build
 ```
 
