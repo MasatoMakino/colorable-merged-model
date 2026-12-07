@@ -1,8 +1,2 @@
 minimumReleaseAge: 10080
 trustPolicy: no-downgrade
-# Keep the versions of package-lock.json at the migration to pnpm.
-trustPolicyExclude:
-  - ua-parser-js@1.0.41
-# The demo build passes without the esbuild install script.
-allowBuilds:
-  esbuild: false

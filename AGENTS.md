@@ -76,8 +76,8 @@ Each git worktree has its own DevContainer. In a new worktree, run `devcontainer
 
 - Demo source files in `demoSrc/`
 - Built demos in `docs/demo/`
-- Uses @masatomakino/gulptask-demo-page for demo compilation
-- Browser-sync server for live reloading during development
+- Uses @masatomakino/demo-showcase (Vite) for demo compilation
+- `pnpm run server` starts the demo-showcase dev server on port 3456 with live reloading
 
 ## Key Dependencies
 
