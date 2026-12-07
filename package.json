@@ -34,6 +34,7 @@
     "@biomejs/biome": "2.4.4",
     "@masatomakino/gulptask-demo-page": "^0.10.5",
     "@masatomakino/tweenable-color": "^0.4.0",
+    "@tweenjs/tween.js": "25.0.0",
     "@types/color": "^4.2.0",
     "@types/three": "^0.183.0",
     "@vitest/coverage-istanbul": "^4.0.16",
@@ -41,23 +42,26 @@
     "jsdom": "^27.0.0",
     "lil-gui": "^0.21.0",
     "three": "^0.183.0",
+    "ts-loader": "9.5.4",
     "typedoc": "^0.28.0",
-    "typescript": "^5.2.2"
+    "typescript": "^5.2.2",
+    "vitest": "4.0.18"
   },
   "scripts": {
     "test": "vitest --run",
     "coverage": "vitest --run --coverage",
     "pre-commit": "biome check --write --no-errors-on-unmatched --files-ignore-unknown=true",
     "buildTS": "tsc",
-    "start:dev": "npm run server & npm run watch:tsc & npm run watch:demo",
-    "build": "npm run buildTS & npm run typedocs & npm run demo",
-    "demo": "npx @masatomakino/gulptask-demo-page --compileTarget ES2021 --compileModule es2020",
-    "typedocs": "npx typedoc --out ./docs/api src/index.ts",
+    "start:dev": "pnpm run server & pnpm run watch:tsc & pnpm run watch:demo",
+    "build": "pnpm run buildTS & pnpm run typedocs & pnpm run demo",
+    "demo": "gulptask-demo-page --compileTarget ES2021 --compileModule es2020",
+    "typedocs": "typedoc --out ./docs/api src/index.ts",
     "server": "browser-sync ./docs/demo -w --port 3000 --no-open",
-    "watch:demo": "npm run demo -- -W",
+    "watch:demo": "pnpm run demo -W",
     "watch:tsc": "tsc -W --incremental"
   },
   "keywords": [
     "three.js"
-  ]
+  ],
+  "packageManager": "pnpm@12.16.1"
 }
