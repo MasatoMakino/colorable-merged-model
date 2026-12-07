@@ -25,7 +25,7 @@ describe("FastEdgesGeometry", () => {
     expect(edges.type).toBe("EdgesGeometry");
     expect(edges.parameters).toBeTruthy();
     expect(edges.parameters.thresholdAngle).toBe(thresholdAngle);
-    expect(edges.copy).toBeInstanceOf(Function);
+    expect(typeof edges.copy).toBe("function");
   });
 
   it("thresholdAngle should be 1 by default", () => {
@@ -55,8 +55,15 @@ describe("FastEdgesGeometry", () => {
     const chunkSize = 6;
     const fastEdgesArray = splitArrayIntoChunks(fastEdges.attributes.position.array, chunkSize);
     const edgesArray = splitArrayIntoChunks(edges.attributes.position.array, chunkSize);
-    expect(fastEdgesArray.sort()).toStrictEqual(edgesArray.sort());
+    expect(fastEdgesArray.sort(compareAsString)).toStrictEqual(edgesArray.sort(compareAsString));
   };
+
+  // The order of sort() without a comparator: the string forms in code unit order.
+  function compareAsString(a: number[], b: number[]): number {
+    const x = String(a);
+    const y = String(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  }
 
   function splitArrayIntoChunks(array: TypedArray, chunkSize: number): number[][] {
     const result: number[][] = [];
