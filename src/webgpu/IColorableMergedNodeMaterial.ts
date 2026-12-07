@@ -1,13 +1,12 @@
-import type { TweenableColor } from "@masatomakino/tweenable-color";
-import type { ColorSpace, Vector4 } from "three";
-import type { ShaderNodeObject, UniformsNode } from "three/src/nodes/Nodes.js";
-import type { IColorableMergedMaterial } from "./IColorableMergedMaterial.js";
+import type { ColorSpace, UniformArrayNode, Vector4 } from "three/webgpu";
+import type { IColorableMergedMaterial } from "../material/IColorableMergedMaterial.js";
+import type { TweenableColorUniformUpdater } from "../TweenableColorMap.js";
 
-export interface IColorableMergedNodeMaterial extends IColorableMergedMaterial {
+export interface IColorableMergedNodeMaterial
+  extends IColorableMergedMaterial, TweenableColorUniformUpdater {
   readonly indexedColors: Vector4[];
-  readonly uniformsColorArray: ShaderNodeObject<UniformsNode>;
+  readonly uniformsColorArray: UniformArrayNode<"vec4">;
   name: string;
-  updateUniform(tweenableColor: TweenableColor): void;
   /**
    * indexedColorsに注入される色空間
    * defaultは"srgb"

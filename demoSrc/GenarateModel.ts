@@ -6,11 +6,20 @@ import {
   TweenableColorMap,
 } from "../src/index.js";
 
+export interface MaterialClasses {
+  bodyMaterialClass: new (colors: TweenableColorMap) => Material;
+  edgeMaterialClass: new (colors: TweenableColorMap) => Material;
+}
+
+const webglMaterialClasses: MaterialClasses = {
+  bodyMaterialClass: ColorableMergedBodyMaterial,
+  edgeMaterialClass: ColorableMergedEdgeMaterial,
+};
+
 export async function generateModel(
   n: number = 20,
-  type?: "webgl" | "webgpu",
+  materialClasses: MaterialClasses = webglMaterialClasses,
 ): Promise<ColorableMergedView> {
-  type = type ?? "webgl";
   const option = {
     bodyOption: { color: [1, 1, 1, 0.2] as [number, number, number, number] },
     edgeOption: { color: [1, 1, 1, 0.8] as [number, number, number, number] },
@@ -21,28 +30,10 @@ export async function generateModel(
   const edgeColors = new TweenableColorMap("colors");
 
   await addBoxAll(n, view, bodyColors, edgeColors);
-  initMaterial(view, bodyColors, edgeColors, getMaterialConstractors(type));
+  initMaterial(view, bodyColors, edgeColors, materialClasses);
 
   return view;
 }
-
-/**
- * レンダラーの種類に応じたMaterialクラスを取得
- * @param type
- * @returns
- */
-const getMaterialConstractors = (_type: "webgl" | "webgpu") => {
-  // if (type === "webgpu") {
-  //   return {
-  //     bodyMaterialClass: ColorableMergedBodyNodeMaterial,
-  //     edgeMaterialClass: ColorableMergedEdgeNodeMaterial,
-  //   };
-  // }
-  return {
-    bodyMaterialClass: ColorableMergedBodyMaterial,
-    edgeMaterialClass: ColorableMergedEdgeMaterial,
-  };
-};
 
 /**
  * Boxを指定個数生成、追加する
@@ -111,10 +102,7 @@ const initMaterial = (
   view: ColorableMergedView,
   bodyColors: TweenableColorMap,
   edgeColors: TweenableColorMap,
-  materialConstractors: {
-    bodyMaterialClass: new (colors: TweenableColorMap) => Material;
-    edgeMaterialClass: new (colors: TweenableColorMap) => Material;
-  },
+  materialConstractors: MaterialClasses,
 ) => {
   if (view.body) {
     view.body.material = new materialConstractors.bodyMaterialClass(bodyColors);

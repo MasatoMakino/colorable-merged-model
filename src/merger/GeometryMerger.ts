@@ -48,7 +48,9 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
     const uniformIndex = colorMap.getUniformIndex(index);
 
     const n = readGeometryCount(convertedGeometry);
-    const attrArray = new Uint16Array(n);
+    // Float32 keeps the attribute a float input on every renderer, which the ShaderMaterials also declare.
+    // NodeMaterials declare a 16-bit integer array as an integer input, but WebGL binds it as float.
+    const attrArray = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       attrArray[i] = uniformIndex;
     }

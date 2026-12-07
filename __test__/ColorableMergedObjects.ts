@@ -1,6 +1,11 @@
 import { BoxGeometry, Group } from "three";
 import { describe, expect, test } from "vite-plus/test";
-import { type ColorableMergedBody, type ColorableMergedEdge, TweenableColorMap } from "../src";
+import {
+  type ColorableMergedBody,
+  type ColorableMergedEdge,
+  ColorableMergedView,
+  TweenableColorMap,
+} from "../src";
 
 export const testColorableMergedObjects = (
   target: ColorableMergedBody | ColorableMergedEdge,
@@ -18,6 +23,14 @@ export const testColorableMergedObjects = (
       await target.geometryMerger.merge();
       expect(target.geometryMerger.geometries.length).toStrictEqual(1);
       expect(target.geometry).not.toBeUndefined();
+    });
+
+    // Discard condition: three r187 declares a Uint16Array attribute as a uint input in NodeMaterial shaders,
+    // while WebGLRenderer and WebGLBackend bind it as float, so the WebGL paths draw nothing.
+    // Change the array type when both sides agree on 16-bit integer attributes.
+    test("MODEL_INDEX is a Float32Array, so that ShaderMaterial and NodeMaterial shaders on every WebGL path read it as float", () => {
+      const attribute = target.geometry.getAttribute(ColorableMergedView.MODEL_INDEX);
+      expect(attribute.array).toBeInstanceOf(Float32Array);
     });
 
     // The tests below share the target merged by the test above and run in order:
