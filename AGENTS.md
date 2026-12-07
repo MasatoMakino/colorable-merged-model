@@ -55,6 +55,8 @@ devcontainer exec --workspace-folder . npm run start:dev
 devcontainer exec --workspace-folder . npm run build
 ```
 
+Each git worktree has its own DevContainer. In a new worktree, run `devcontainer up --workspace-folder .` once before the other commands.
+
 ## Testing
 
 - Uses Vitest with jsdom environment

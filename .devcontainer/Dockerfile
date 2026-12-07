@@ -1,0 +1,27 @@
+FROM node:26-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        sudo \
+        iptables ipset iproute2 dnsutils aggregate jq \
+    ; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY firewall-base.sh /usr/local/bin/
+COPY init-firewall.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/firewall-base.sh /usr/local/bin/init-firewall.sh && \
+    echo "node ALL=(root) NOPASSWD: /usr/local/bin/init-firewall.sh" > /etc/sudoers.d/node-firewall && \
+    chmod 0440 /etc/sudoers.d/node-firewall
+
+# Docker copies this ownership into the empty node_modules volume on the first mount.
+ARG WORKSPACE_DIR
+RUN test -n "$WORKSPACE_DIR" && \
+    mkdir -p "$WORKSPACE_DIR/node_modules" && \
+    chown node:node "$WORKSPACE_DIR/node_modules"
+
+RUN node --version && npm --version
