@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ColorableMergedEdgeNodeMaterial, TweenableColorMap } from "../src";
+import { TweenableColorMap } from "../../src/index.js";
+import { ColorableMergedEdgeNodeMaterial } from "../../src/webgpu/index.js";
 
 describe("ColorableMergedEdgeNodeMaterial", () => {
   it("constructor", () => {

@@ -1,17 +1,18 @@
 import type { TweenableColor } from "@masatomakino/tweenable-color";
-import { Color, type ColorSpace, FrontSide, NormalBlending, Vector4 } from "three";
+import { attribute, materialColor, materialOpacity, uniformArray } from "three/tsl";
 import {
-  attribute,
+  Color,
+  type ColorSpace,
+  FrontSide,
   MeshBasicNodeMaterial,
-  materialColor,
-  materialOpacity,
-  type ShaderNodeObject,
-  type UniformsNode,
-  uniforms,
-} from "three/src/nodes/Nodes.js";
+  NormalBlending,
+  type UniformArrayNode,
+  Vector4,
+} from "three/webgpu";
 import { ColorableMergedView } from "../ColorableMergedView.js";
+import type { ColorableMergedBodyMaterialParam } from "../material/index.js";
 import type { TweenableColorMap } from "../TweenableColorMap.js";
-import type { ColorableMergedBodyMaterialParam, IColorableMergedNodeMaterial } from "./index.js";
+import type { IColorableMergedNodeMaterial } from "./IColorableMergedNodeMaterial.js";
 
 export interface ColorableMergedNodeBodyMaterialParam extends ColorableMergedBodyMaterialParam {
   colorSpace?: ColorSpace;
@@ -24,7 +25,7 @@ export class ColorableMergedBodyNodeMaterial
 {
   readonly isColorableMergedMaterial: boolean = true;
   readonly indexedColors: Vector4[] = [];
-  readonly uniformsColorArray: ShaderNodeObject<UniformsNode>;
+  readonly uniformsColorArray: UniformArrayNode<"vec4">;
 
   protected readonly colorConverter = new Color();
   colorSpace: ColorSpace;
@@ -45,9 +46,7 @@ export class ColorableMergedBodyNodeMaterial
       this.indexedColors,
     );
 
-    const colorElement = this.uniformsColorArray.element(
-      attribute(ColorableMergedView.MODEL_INDEX) as unknown as number,
-    );
+    const colorElement = ColorableMergedBodyNodeMaterial.getColorElement(this.uniformsColorArray);
     this.colorNode = materialColor.mul(colorElement.xyz);
     this.opacityNode = materialOpacity.mul(colorElement.w);
 
@@ -66,7 +65,18 @@ export class ColorableMergedBodyNodeMaterial
   }
 
   static initUniformsColorArray(vec4Array: Vector4[]) {
-    return uniforms(vec4Array, "vec4");
+    return uniformArray<"vec4">(vec4Array, "vec4");
+  }
+
+  /**
+   * MODEL_INDEX属性で指定された色をuniform配列から取り出すノードを返す。
+   * @param uniformsColorArray
+   */
+  static getColorElement(
+    uniformsColorArray: UniformArrayNode<"vec4">,
+  ): ReturnType<UniformArrayNode<"vec4">["element"]> {
+    const index = attribute(ColorableMergedView.MODEL_INDEX, "float").toInt();
+    return uniformsColorArray.element(index);
   }
 
   /**

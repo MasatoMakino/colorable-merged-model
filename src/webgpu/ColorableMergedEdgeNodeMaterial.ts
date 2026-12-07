@@ -1,17 +1,16 @@
 import type { TweenableColor } from "@masatomakino/tweenable-color";
-import { Color, type ColorSpace, type Vector4 } from "three";
+import { materialColor, materialOpacity } from "three/tsl";
 import {
-  attribute,
+  Color,
+  type ColorSpace,
   LineBasicNodeMaterial,
-  materialColor,
-  materialOpacity,
-  type ShaderNodeObject,
-  type UniformsNode,
-} from "three/src/nodes/Nodes.js";
-import { ColorableMergedView } from "../ColorableMergedView.js";
+  type UniformArrayNode,
+  type Vector4,
+} from "three/webgpu";
+import type { ColorableMergedEdgeMaterialParam } from "../material/index.js";
 import type { TweenableColorMap } from "../TweenableColorMap.js";
 import { ColorableMergedBodyNodeMaterial } from "./ColorableMergedBodyNodeMaterial.js";
-import type { ColorableMergedEdgeMaterialParam, IColorableMergedNodeMaterial } from "./index.js";
+import type { IColorableMergedNodeMaterial } from "./IColorableMergedNodeMaterial.js";
 
 export interface ColorableMergedEdgeNodeMaterialParam extends ColorableMergedEdgeMaterialParam {
   colorSpace?: ColorSpace;
@@ -24,7 +23,7 @@ export class ColorableMergedEdgeNodeMaterial
 {
   readonly isColorableMergedMaterial: boolean = true;
   readonly indexedColors: Vector4[];
-  readonly uniformsColorArray: ShaderNodeObject<UniformsNode>;
+  readonly uniformsColorArray: UniformArrayNode<"vec4">;
 
   protected readonly colorConverter = new Color();
   colorSpace: ColorSpace;
@@ -50,9 +49,7 @@ export class ColorableMergedEdgeNodeMaterial
     this.colorSpace = param?.colorSpace ?? "srgb";
     this.applyGammaToAlpha = param?.applyGammaToAlpha ?? false;
 
-    const colorElement = this.uniformsColorArray.element(
-      attribute(ColorableMergedView.MODEL_INDEX) as unknown as number,
-    );
+    const colorElement = ColorableMergedBodyNodeMaterial.getColorElement(this.uniformsColorArray);
     this.colorNode = materialColor.mul(colorElement.xyz);
     this.opacityNode = materialOpacity.mul(colorElement.w);
 

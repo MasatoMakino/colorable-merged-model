@@ -3,9 +3,17 @@ import { Easing } from "@tweenjs/tween.js";
 import { EventEmitter } from "eventemitter3";
 import type { ShaderMaterial, Vector4 } from "three";
 
+/**
+ * 色uniformを自身で更新するマテリアル。
+ * TweenableColorMapは、ShaderMaterialのuniformを直接書き換える代わりにupdateUniformを呼ぶ。
+ */
+export interface TweenableColorUniformUpdater {
+  updateUniform(tweenableColor: TweenableColor): void;
+}
+
 export class TweenableColorMap extends EventEmitter {
   readonly colors: Map<string, TweenableColor> = new Map();
-  private material?: ShaderMaterial;
+  private material?: ShaderMaterial | TweenableColorUniformUpdater;
 
   /**
    * コンストラクタ
@@ -16,7 +24,7 @@ export class TweenableColorMap extends EventEmitter {
     TweenableColorTicker.start();
   }
 
-  setMaterial(material: ShaderMaterial) {
+  setMaterial(material: ShaderMaterial | TweenableColorUniformUpdater) {
     this.material = material;
   }
 
@@ -102,10 +110,10 @@ export class TweenableColorMap extends EventEmitter {
   private updateUniform(tweenableColor: TweenableColor): void {
     if (this.material == null) return;
 
-    // if ("updateUniform" in this.material) {
-    //   this.material.updateUniform(tweenableColor);
-    //   return;
-    // }
+    if ("updateUniform" in this.material) {
+      this.material.updateUniform(tweenableColor);
+      return;
+    }
 
     const colorUniform = this.material.uniforms[this.uniformName].value as Vector4[];
     if (colorUniform == null) {
