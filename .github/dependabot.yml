@@ -18,6 +18,12 @@ updates:
       interval: "daily"
     cooldown:
       default-days: 7
+    groups:
+      # The vitest sub-packages require the exact vitest version.
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
 
   - package-ecosystem: "docker"
     directory: "/.devcontainer"
