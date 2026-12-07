@@ -13,12 +13,7 @@ describe("TweenableColorMap", () => {
     return new TweenableColorMap("colors");
   };
 
-  test("constructor", () => {
-    const map = generateNewColorMap();
-    expect(map).not.toBeUndefined();
-  });
-
-  test("add default", () => {
+  test("add() registers the initial color under the id", () => {
     const id = 3;
     const map = generateNewColorMap();
     map.add([0, 0, 0, 0], id);
@@ -26,7 +21,7 @@ describe("TweenableColorMap", () => {
     expect(map.get(id)?.getAttribute()).toStrictEqual([0, 0, 0, 0]);
   });
 
-  test("change color", async () => {
+  test("changeColor() moves the color of the id along the tween over its duration", async () => {
     const id = 1;
     const body = new ColorableMergedBody({ color: [0, 0, 0, 0] });
     const map = new TweenableColorMap("colors");
@@ -39,7 +34,6 @@ describe("TweenableColorMap", () => {
     map.setMaterial(material as ShaderMaterial);
     body.material = material;
 
-    expect(map).not.toBeUndefined();
     expect(map.get(id)?.getAttribute()).toStrictEqual([0, 0, 0, 0]);
 
     map.changeColor([1, 1, 1, 1], id, {
