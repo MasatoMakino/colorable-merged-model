@@ -34,4 +34,4 @@ jobs:
         run: pnpm exec tsc --noEmit
       - name: Run Vite+ check
         run: pnpm run lint
-      - run: pnpm test
+      - run: pnpm run coverage
