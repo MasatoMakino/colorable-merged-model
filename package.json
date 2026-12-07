@@ -58,7 +58,8 @@
     "typedocs": "typedoc --out ./docs/api src/index.ts",
     "server": "browser-sync ./docs/demo -w --port 3000 --no-open",
     "watch:demo": "pnpm run demo -W",
-    "watch:tsc": "tsc -W --incremental"
+    "watch:tsc": "tsc -W --incremental",
+    "lint": "biome check ."
   },
   "keywords": [
     "three.js"
