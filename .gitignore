@@ -148,3 +148,6 @@ AGENTS.override.md
 .aider.chat.history.md
 .aider.input.history
 .aider.llm.history
+
+# Git worktrees of Claude Code (each has its own DevContainer)
+.claude/worktrees/
