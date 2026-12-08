@@ -97,16 +97,4 @@ export class ColorableMergedView extends Group {
       );
     }
   }
-
-  /**
-   * Release the pre-merge geometries held by the body and edge mergers.
-   *
-   * See GeometryMerger.clearSourceGeometries for the ownership contract and
-   * for the restrictions that apply after the release.
-   */
-  public clearSourceGeometries(): void {
-    // The edge goes first: it throws while its merge is pending, before the body is released.
-    this.edge?.geometryMerger.clearSourceGeometries();
-    this.body?.geometryMerger.clearSourceGeometries();
-  }
 }
