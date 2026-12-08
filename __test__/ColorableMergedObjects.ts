@@ -35,7 +35,7 @@ export const testColorableMergedObjects = (
       expect(target.parent).toBeNull();
     });
 
-    test("merge() sets the merged geometry of the added geometry", async () => {
+    test("merge() sets the merged geometry, so the object renders the added geometry", async () => {
       const target = await createMergedTarget();
       expect(target.geometry.getAttribute("position")).toBeDefined();
     });
@@ -65,7 +65,7 @@ export const testColorableMergedObjects = (
       expect(target.geometry).toBe(geometry);
     });
 
-    test("merge() after an empty merge() rejects, because the empty merge also completes the merger", async () => {
+    test("merge() after an empty merge() rejects, so a later merge cannot set a geometry on an object that already left its parent", async () => {
       const target = createTarget();
       await target.geometryMerger.merge();
       await expect(target.geometryMerger.merge()).rejects.toThrow();

@@ -31,15 +31,14 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
   }
 
   /**
-   * A second call before the promise settles throws: both calls would read
+   * A second call before the promise settles rejects: both calls would read
    * the same sources and merge the edges twice. When the generation fails,
    * object3D leaves its parent, as with {@link mergeDeferred}, and the merger
-   * settles: add() and merge() throw afterwards.
+   * settles: add() and merge() reject afterwards.
    */
   override async merge(): Promise<void> {
     this.assertMutable();
-    const edges = await this.generateEdgesWhilePending(false);
-    this.applyMerge(edges);
+    await this.mergeEdgesWhilePending(false);
   }
 
   /**
@@ -48,29 +47,37 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    * object3D leaves its parent until the edge geometry is set: an empty
    * LineSegments makes raycasting throw, and WebGLNodesHandler keeps the
    * shader that it built for a geometry without attributes. When the promise
-   * resolves, object3D returns to the same parent, unless the caller has added
-   * it to another parent meanwhile. When the generation fails, the promise
-   * rejects, object3D stays detached, and the merger settles.
+   * resolves with an edge geometry, object3D returns to the same parent,
+   * unless the caller has added it to another parent meanwhile. Without
+   * sources, object3D stays detached, as with {@link merge}. When the
+   * generation fails, the promise rejects, object3D stays detached, and the
+   * merger settles.
    */
   async mergeDeferred(): Promise<void> {
     this.assertMutable();
     const parent = this.object3D.parent;
     parent?.remove(this.object3D);
-    const edges = await this.generateEdgesWhilePending(true);
-    const hasGeometry = this.applyMerge(edges);
+    const hasGeometry = await this.mergeEdgesWhilePending(true);
     if (hasGeometry && this.object3D.parent === null) {
       parent?.add(this.object3D);
     }
   }
 
-  private async generateEdgesWhilePending(deferred: boolean): Promise<BufferGeometry[]> {
+  /**
+   * applyMerge() runs before the pending flag clears, so no add() or merge()
+   * slips in between the generation and the settled state.
+   */
+  private async mergeEdgesWhilePending(deferred: boolean): Promise<boolean> {
     this.mergePending = true;
     try {
       if (deferred) {
         // The edges never appear within the calling task, as with a generation in a worker.
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      return await this.generateEdges();
+      const edges = await Promise.all(
+        this.sources.map((source) => this.toMergeSource(source.geometry, source.uniformIndex)),
+      );
+      return this.applyMerge(edges);
     } catch (error) {
       this.object3D.parent?.remove(this.object3D);
       this.markMerged();
@@ -79,15 +86,6 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
       this.sources.length = 0;
       this.mergePending = false;
     }
-  }
-
-  /**
-   * Returns the edges in add() order, whatever order the conversions complete in.
-   */
-  private async generateEdges(): Promise<BufferGeometry[]> {
-    return Promise.all(
-      this.sources.map((source) => this.toMergeSource(source.geometry, source.uniformIndex)),
-    );
   }
 
   protected override async convert(geometry: BufferGeometry) {

@@ -28,7 +28,7 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   }
 
   /**
-   * True while a merge is generating geometries. add() and merge() throw
+   * True while a merge is generating geometries. add() and merge() reject
    * until it is false.
    */
   public get isMergePending(): boolean {
@@ -43,12 +43,16 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
    * references when the merge settles and does not call `dispose()`;
    * disposing them, and releasing the caller's own references, stays with the caller.
    *
-   * Throws after a settled merge().
+   * Rejects after a settled merge(), also when the merge settles before the
+   * conversion of this geometry ends.
    */
   public async add(geometry: BufferGeometry, colorMap: TweenableColorMap, index: number) {
     this.assertMutable();
     const uniformIndex = colorMap.getUniformIndex(index);
-    this.geometries.push(await this.toMergeSource(geometry, uniformIndex));
+    const source = await this.toMergeSource(geometry, uniformIndex);
+    // A merge() that settled during the conversion never merges this source.
+    this.assertMutable();
+    this.geometries.push(source);
   }
 
   protected async toMergeSource(
@@ -89,8 +93,9 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   }
 
   /**
-   * Throws after a settled merge(), whether it resolved or rejected. An empty
-   * merge also settles the merger: it removes object3D from its parent.
+   * Rejects after a settled merge(), whether it resolved or rejected. An empty
+   * merge also settles the merger: it removes object3D from its parent. When
+   * the geometries cannot be merged, it rejects and removes object3D from its parent.
    */
   async merge(): Promise<void> {
     this.assertMutable();
@@ -102,7 +107,7 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   }
 
   /**
-   * Called when a merge settles. add() and merge() throw afterwards.
+   * Called when a merge settles. add() and merge() reject afterwards.
    */
   protected markMerged(): void {
     this.isMerged = true;
@@ -124,7 +129,7 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
     if (merged == null) {
       this.object3D.parent?.remove(this.object3D);
       throw new Error(
-        "GeometryMerger: the geometries cannot be merged; they must share the same attributes and index usage",
+        "GeometryMerger: the geometries cannot be merged; they need compatible attributes, morph attributes, and index usage",
       );
     }
     this.object3D.geometry = merged;

@@ -136,7 +136,7 @@ const view = new ColorableMergedView({
 
 **Key Methods:**
 
-- `merge(): Promise<void>` - Merges all added geometries. The edge geometry is set when the promise resolves, so await it before you render or raycast the view
+- `merge(): Promise<void>` - Merges all added geometries. The edge geometry is set when the promise resolves, so await it before you render or raycast the view. The promise settles after both the body merge and the edge merge settle
 - `mergeWithDeferredEdges(): Promise<void>` - Merges the body before it returns, and resolves when the edges are merged
 - `getGeometryID(name: string): number` - Extracts geometry ID from name (customizable)
 
@@ -259,11 +259,11 @@ await edgesMerged;
 
 - `edgeColors` keeps the color changes that you make while the edges are pending. The edge material applies them.
 - The edge leaves the view until its geometry is set. An edge without geometry would make raycasting throw.
-- The edge returns to the view when the promise resolves. If you add the edge to another parent while it is pending, it stays there.
+- The edge returns to the view when the promise resolves, unless no geometry was added to the edge merger. If you add the edge to another parent while it is pending, it stays there.
 - If the edge generation fails, the promise rejects and the edge stays out of the view. `merge()` also removes the edge from the view when the generation fails.
 - The promise settles after both the body merge and the edge merge settle.
 - The edges are generated after the calling task ends. The body is not guaranteed to render before the edges.
-- While the edges are pending, `view.edge.geometryMerger.add()`, `view.edge.geometryMerger.merge()`, `view.merge()`, and another `mergeWithDeferredEdges()` throw. `view.edge.geometryMerger.isMergePending` is `true` during this time.
+- While the edges are pending, `view.edge.geometryMerger.add()`, `view.edge.geometryMerger.merge()`, `view.merge()`, and another `mergeWithDeferredEdges()` reject. `view.edge.geometryMerger.isMergePending` is `true` during this time.
 
 ### Custom Geometry ID Extraction
 
@@ -303,13 +303,13 @@ For detailed information about available events and event handling, please refer
 
 Each `GeometryMerger` accepts one merge. When `merge()` settles, the merger drops its references to the geometries that were passed to `add()`, so it keeps no duplicate of the merged data.
 
-- Geometries passed to `add()` are handed over to the merger. `BodyGeometryMerger` mutates them in place, so do not reuse them elsewhere.
+- Geometries passed to `add()` are handed over to the merger. `BodyGeometryMerger` mutates them in place, so do not reuse them outside the view. You can pass the same geometry to the body and the edge merger of one view.
 - `EdgeGeometryMerger` reads the geometries when the merge runs, not when you call `add()`. Keep them unchanged until the merge settles.
 - `EdgeGeometryMerger.add()` rejects a geometry without a `position` attribute.
 - The merger only drops its own references. Memory that is still reachable from your own code, such as a retained `gltf.scene`, stays allocated.
 - The merger does not call `dispose()` on the geometries passed to `add()`. They are not rendered after `merge()`, so disposing them stays your responsibility.
-- After `merge()` settles, `add()` and `merge()` throw. A `merge()` without added geometries also counts: it removes the object from its parent. To build another model, create another `ColorableMergedView`.
-- A failed `merge()` also settles the merger. The promise rejects and the object leaves its parent. This happens when the edge generation fails, or when the geometries do not share the same attributes and index usage. To retry, create another `ColorableMergedView`.
+- After `merge()` settles, `add()` and `merge()` reject. An `add()` that you did not await also rejects when `merge()` settles before it ends. A `merge()` without added geometries also counts: it removes the object from its parent. To build another model, create another `ColorableMergedView`.
+- A failed `merge()` also settles the merger. The promise rejects and the body or the edge leaves its parent. This happens when the edge generation fails, or when the geometries do not have compatible attributes, morph attributes, and index usage. To retry, create another `ColorableMergedView`.
 
 ## Performance Considerations
 

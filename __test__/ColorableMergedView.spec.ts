@@ -164,7 +164,7 @@ describe("ColorableMergedView.mergeWithDeferredEdges", () => {
     expect(view.edge?.parent).toBe(view);
   });
 
-  test("a second view merge while the edges are pending rejects before it merges the body again, so the rendered body geometry is not replaced", async () => {
+  test("a second view merge while the edges are pending rejects and keeps the rendered body geometry", async () => {
     const view = generateView(true);
     await addBoxes(view);
     const merged = view.mergeWithDeferredEdges();
@@ -188,14 +188,28 @@ describe("ColorableMergedView.mergeWithDeferredEdges", () => {
     expect(view.edge?.parent).toBe(otherParent);
   });
 
-  test("the promise settles only after the edge merge settles, even when the body merge rejects, so the caller can act on the view after a rejection", async () => {
+  test.each(["merge", "mergeWithDeferredEdges"] as const)(
+    "the promise of %s() settles only after the edge merge settles, even when the body merge rejects, so the caller can act on the view after a rejection",
+    async (method) => {
+      const view = generateView(true);
+      await addBoxes(view);
+      await view.body?.geometryMerger.merge();
+
+      await expect(view[method]()).rejects.toThrow();
+      expect(view.edge?.geometryMerger.isMergePending).toBe(false);
+      expect(view.edge?.parent).toBe(view);
+    },
+  );
+
+  test("mergeWithDeferredEdges() on a merged view rejects and keeps the edge in the view with its geometry, so a repeated call does not hide the rendered edges", async () => {
     const view = generateView(true);
     await addBoxes(view);
-    await view.body?.geometryMerger.merge();
+    await view.mergeWithDeferredEdges();
+    const edgeGeometry = view.edge?.geometry;
 
     await expect(view.mergeWithDeferredEdges()).rejects.toThrow();
-    expect(view.edge?.geometryMerger.isMergePending).toBe(false);
     expect(view.edge?.parent).toBe(view);
+    expect(view.edge?.geometry).toBe(edgeGeometry);
   });
 
   test("edge add() rejects a geometry without a position attribute, so the other sources still merge", async () => {
@@ -228,19 +242,22 @@ describe("ColorableMergedView.mergeWithDeferredEdges", () => {
     },
   );
 
-  test("a failed edge generation settles the edge merger, so a retry rejects and the merger keeps no source", async () => {
-    const view = new ColorableMergedView({ edgeOption: { color: [1, 1, 1, 1] } });
-    const edgeMap = new TweenableColorMap("colors");
-    edgeMap.add([1, 1, 1, 1], 1);
-    await view.edge?.geometryMerger.add(new BoxGeometry(), edgeMap, 1);
-    Object.assign(view.edge?.geometryMerger ?? {}, {
-      convert: async () => {
-        throw new Error("conversion failed");
-      },
-    });
-    await expect(view.merge()).rejects.toThrow("conversion failed");
+  test.each(["merge", "mergeWithDeferredEdges"] as const)(
+    "a failed edge generation in %s() settles the edge merger, so a retry rejects instead of reading released sources",
+    async (method) => {
+      const view = new ColorableMergedView({ edgeOption: { color: [1, 1, 1, 1] } });
+      const edgeMap = new TweenableColorMap("colors");
+      edgeMap.add([1, 1, 1, 1], 1);
+      await view.edge?.geometryMerger.add(new BoxGeometry(), edgeMap, 1);
+      Object.assign(view.edge?.geometryMerger ?? {}, {
+        convert: async () => {
+          throw new Error("conversion failed");
+        },
+      });
+      await expect(view[method]()).rejects.toThrow("conversion failed");
 
-    await expect(view.edge?.geometryMerger.add(new BoxGeometry(), edgeMap, 1)).rejects.toThrow();
-    await expect(view.merge()).rejects.toThrow("merge() has settled");
-  });
+      await expect(view.edge?.geometryMerger.add(new BoxGeometry(), edgeMap, 1)).rejects.toThrow();
+      await expect(view[method]()).rejects.toThrow("merge() has settled");
+    },
+  );
 });
