@@ -1,6 +1,6 @@
-import { BoxGeometry, BufferGeometry } from "three";
+import { BoxGeometry, BufferGeometry, EdgesGeometry } from "three";
 import { describe, expect, test } from "vite-plus/test";
-import { ColorableMergedView, TweenableColorMap } from "../src";
+import { ColorableMergedView, FastEdgesGeometry, TweenableColorMap } from "../src";
 
 describe("ColorableMergedView", () => {
   const generateView = () => {
@@ -106,8 +106,23 @@ describe("ColorableMergedView.mergeWithDeferredEdges", () => {
   });
 
   test.each([true, false])(
-    "the edge geometry equals the result of merge() (useFastEdgesGeometry: %s), so switching to the deferred merge changes no line or color",
+    "merge() and mergeWithDeferredEdges() join the edges of each source in add() order with the color index of its id (useFastEdgesGeometry: %s), so each line keeps its color",
     async (useFastEdgesGeometry) => {
+      const sourceEdges = [1, 2].map((id) => {
+        const geometry = new BoxGeometry(1, 1, 1, 1, 1, 1).translate(id * 2, 0, 0);
+        return useFastEdgesGeometry
+          ? new FastEdgesGeometry(geometry, 7)
+          : new EdgesGeometry(geometry, 7);
+      });
+      const expectedPosition = Float32Array.from(
+        sourceEdges.flatMap((edges) => [...edges.getAttribute("position").array]),
+      );
+      const expectedModelIndex = Float32Array.from(
+        sourceEdges.flatMap((edges, uniformIndex) =>
+          Array.from({ length: edges.getAttribute("position").count }, () => uniformIndex),
+        ),
+      );
+
       const deferred = generateView(useFastEdgesGeometry);
       await addBoxes(deferred);
       await deferred.mergeWithDeferredEdges();
@@ -116,13 +131,27 @@ describe("ColorableMergedView.mergeWithDeferredEdges", () => {
       await addBoxes(eager);
       await eager.merge();
 
-      for (const name of ["position", ColorableMergedView.MODEL_INDEX]) {
-        expect(deferred.edge?.geometry.getAttribute(name).array).toStrictEqual(
-          eager.edge?.geometry.getAttribute(name).array,
-        );
+      for (const view of [deferred, eager]) {
+        expect(view.edge?.geometry.getAttribute("position").array).toStrictEqual(expectedPosition);
+        expect(
+          view.edge?.geometry.getAttribute(ColorableMergedView.MODEL_INDEX).array,
+        ).toStrictEqual(expectedModelIndex);
       }
     },
   );
+
+  test("a second merge() before the first settles throws, so the edges of the sources are not merged twice", async () => {
+    const view = generateView(true);
+    await addBoxes(view);
+
+    const first = view.edge?.geometryMerger.merge();
+    await expect(view.edge?.geometryMerger.merge()).rejects.toThrow();
+    await first;
+    expect(view.edge?.geometry.getAttribute("position").count).toStrictEqual(
+      new FastEdgesGeometry(new BoxGeometry(1, 1, 1, 1, 1, 1), 7).getAttribute("position").count *
+        2,
+    );
+  });
 
   test("an edge without source geometries stays out of the view, as with merge()", async () => {
     const view = generateView(true);

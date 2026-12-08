@@ -241,14 +241,18 @@ async function createMultipleBoxes() {
 
 ### Merging the Body Before the Edges
 
-Edge generation takes most of the merge time. To show the body before the edges exist, call `mergeWithDeferredEdges()` instead of `merge()`:
+To show the body before the edges exist, call `mergeWithDeferredEdges()` instead of `merge()`:
 
 ```typescript
 const edgesMerged = view.mergeWithDeferredEdges();
 
 // The body geometry is set here. Apply the materials and show the view.
-view.body.material = new ColorableMergedBodyMaterial(bodyColors);
-view.edge.material = new ColorableMergedEdgeMaterial(edgeColors);
+if (view.body) {
+  view.body.material = new ColorableMergedBodyMaterial(bodyColors);
+}
+if (view.edge) {
+  view.edge.material = new ColorableMergedEdgeMaterial(edgeColors);
+}
 scene.add(view);
 
 await edgesMerged;
@@ -258,7 +262,7 @@ await edgesMerged;
 - The edge leaves the view until its geometry is set. An edge without geometry would make raycasting throw.
 - The edge returns to the view when the promise resolves. If the edge generation fails, the promise rejects and the edge stays out of the view.
 - The edges are generated after the calling task ends. The body is not guaranteed to render before the edges.
-- While the edges are pending, `add()`, `merge()`, `clearSourceGeometries()`, and another `mergeWithDeferredEdges()` throw.
+- While the edges are pending, `view.edge.geometryMerger.add()`, `view.edge.geometryMerger.merge()`, `view.clearSourceGeometries()`, and another `mergeWithDeferredEdges()` throw.
 
 ### Custom Geometry ID Extraction
 

@@ -29,9 +29,18 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
     this.sources.length = 0;
   }
 
+  /**
+   * A second call before the promise settles throws: both calls would read
+   * the same sources and merge the edges twice.
+   */
   override async merge(): Promise<void> {
     this.assertMutable();
-    await this.generateEdges();
+    this.isMergePending = true;
+    try {
+      await this.generateEdges();
+    } finally {
+      this.isMergePending = false;
+    }
     this.applyMerge();
   }
 

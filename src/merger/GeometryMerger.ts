@@ -30,7 +30,7 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   /**
    * Release the merger's references to the geometries accumulated by
    * {@link add}. Call this after the final {@link merge}; subsequent
-   * {@link add} and {@link merge} calls throw. It also throws while a deferred
+   * {@link add} and {@link merge} calls throw. It also throws while an edge
    * merge is pending, because that merge still reads the geometries.
    *
    * Ownership contract: geometries passed to {@link add} are handed over to the
@@ -92,7 +92,7 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   private assertNotPending(): void {
     if (this.isMergePending) {
       throw new Error(
-        "GeometryMerger: a deferred merge is pending; add(), merge(), and clearSourceGeometries() are not allowed until it settles",
+        "GeometryMerger: a merge is pending; add(), merge(), and clearSourceGeometries() are not allowed until it settles",
       );
     }
   }
