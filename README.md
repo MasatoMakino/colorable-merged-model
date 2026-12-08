@@ -136,7 +136,7 @@ const view = new ColorableMergedView({
 
 **Key Methods:**
 
-- `merge(): Promise<void>` - Merges all added geometries
+- `merge(): Promise<void>` - Merges all added geometries. The edge geometry is set when the promise resolves, so await it before you render or raycast the view
 - `mergeWithDeferredEdges(): Promise<void>` - Merges the body before it returns, and resolves when the edges are merged
 - `clearSourceGeometries(): void` - Releases the pre-merge geometries held by the body and edge mergers
 - `getGeometryID(name: string): number` - Extracts geometry ID from name (customizable)
@@ -260,9 +260,11 @@ await edgesMerged;
 
 - `edgeColors` keeps the color changes that you make while the edges are pending. The edge material applies them.
 - The edge leaves the view until its geometry is set. An edge without geometry would make raycasting throw.
-- The edge returns to the view when the promise resolves. If the edge generation fails, the promise rejects and the edge stays out of the view.
+- The edge returns to the view when the promise resolves. If you add the edge to another parent while it is pending, it stays there.
+- If the edge generation fails, the promise rejects and the edge stays out of the view. `merge()` also removes the edge from the view when the generation fails.
+- The promise settles after both the body merge and the edge merge settle.
 - The edges are generated after the calling task ends. The body is not guaranteed to render before the edges.
-- While the edges are pending, `view.edge.geometryMerger.add()`, `view.edge.geometryMerger.merge()`, `view.clearSourceGeometries()`, and another `mergeWithDeferredEdges()` throw.
+- While the edges are pending, `view.edge.geometryMerger.add()`, `view.edge.geometryMerger.merge()`, `view.merge()`, `view.clearSourceGeometries()`, and another `mergeWithDeferredEdges()` throw. `view.edge.geometryMerger.isMergePending` is `true` during this time.
 
 ### Custom Geometry ID Extraction
 
@@ -310,7 +312,8 @@ view.clearSourceGeometries();
 Ownership contract:
 
 - Geometries passed to `add()` are handed over to the merger. `BodyGeometryMerger` mutates them in place, so do not reuse them elsewhere.
-- `EdgeGeometryMerger` reads the geometries when the merge runs, not when you call `add()`. Keep them unchanged until the merge settles.
+- `EdgeGeometryMerger` reads the geometries when the merge runs, not when you call `add()`. Keep them unchanged until the merge settles. Its `geometries` holds the edge geometries after the merge, and stays empty after `add()`.
+- `EdgeGeometryMerger.add()` rejects a geometry without a `position` attribute.
 - `clearSourceGeometries()` only drops the merger's references. Memory that is still reachable from your own code - a retained `gltf.scene`, for example - is not freed.
 - `clearSourceGeometries()` does not call `dispose()`. The pre-merge geometries are not rendered after `merge()`, so disposing the originals stays your responsibility.
 - After the release, `add()` and `merge()` throw. Add and merge everything before calling it.

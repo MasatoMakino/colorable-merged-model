@@ -1,4 +1,4 @@
-import { BoxGeometry, BufferGeometry, EdgesGeometry } from "three";
+import { BoxGeometry, BufferGeometry, EdgesGeometry, Group } from "three";
 import { describe, expect, test } from "vite-plus/test";
 import { ColorableMergedView, FastEdgesGeometry, TweenableColorMap } from "../src";
 
@@ -173,20 +173,73 @@ describe("ColorableMergedView.mergeWithDeferredEdges", () => {
     edgeMap.add([1, 1, 1, 1], 3);
     await expect(view.edge?.geometryMerger.add(new BoxGeometry(), edgeMap, 3)).rejects.toThrow();
     await expect(view.edge?.geometryMerger.merge()).rejects.toThrow();
-    await expect(view.mergeWithDeferredEdges()).rejects.toThrow();
     expect(() => view.clearSourceGeometries()).toThrow();
 
     await merged;
     expect(view.edge?.parent).toBe(view);
   });
 
-  test("a failed edge generation rejects the promise and keeps the edge out of the view, so no empty edge is rendered or raycast", async () => {
+  test("a second view merge while the edges are pending rejects before it merges the body again, so the rendered body geometry is not replaced", async () => {
+    const view = generateView(true);
+    await addBoxes(view);
+    const merged = view.mergeWithDeferredEdges();
+    const bodyGeometry = view.body?.geometry;
+
+    await expect(view.mergeWithDeferredEdges()).rejects.toThrow();
+    await expect(view.merge()).rejects.toThrow();
+    expect(view.body?.geometry).toBe(bodyGeometry);
+
+    await merged;
+  });
+
+  test("an edge that the application moves to another parent while pending stays there, so the merge does not override the application", async () => {
+    const view = generateView(true);
+    await addBoxes(view);
+    const merged = view.mergeWithDeferredEdges();
+    const otherParent = new Group();
+    if (view.edge) otherParent.add(view.edge);
+
+    await merged;
+    expect(view.edge?.parent).toBe(otherParent);
+  });
+
+  test("the promise settles only after the edge merge settles, even when the body merge rejects, so the caller can act on the view after a rejection", async () => {
+    const view = generateView(true);
+    await addBoxes(view);
+    view.body?.geometryMerger.clearSourceGeometries();
+
+    await expect(view.mergeWithDeferredEdges()).rejects.toThrow();
+    expect(view.edge?.geometryMerger.isMergePending).toBe(false);
+    expect(view.edge?.parent).toBe(view);
+  });
+
+  test("edge add() rejects a geometry without a position attribute, so the other sources still merge", async () => {
     const view = new ColorableMergedView({ edgeOption: { color: [1, 1, 1, 1] } });
     const edgeMap = new TweenableColorMap("colors");
     edgeMap.add([1, 1, 1, 1], 1);
-    await view.edge?.geometryMerger.add(new BufferGeometry(), edgeMap, 1);
+    await expect(view.edge?.geometryMerger.add(new BufferGeometry(), edgeMap, 1)).rejects.toThrow();
+    await view.edge?.geometryMerger.add(new BoxGeometry(), edgeMap, 1);
 
-    await expect(view.mergeWithDeferredEdges()).rejects.toThrow();
-    expect(view.edge?.parent).toBeNull();
+    await view.mergeWithDeferredEdges();
+    expect(view.edge?.parent).toBe(view);
   });
+
+  // convert() is the documented override point of the mergers; replacing it stands in for a failing subclass.
+  test.each(["merge", "mergeWithDeferredEdges"] as const)(
+    "a failed edge generation in %s() rejects and leaves the edge out of the view, so no empty edge is rendered or raycast",
+    async (method) => {
+      const view = new ColorableMergedView({ edgeOption: { color: [1, 1, 1, 1] } });
+      const edgeMap = new TweenableColorMap("colors");
+      edgeMap.add([1, 1, 1, 1], 1);
+      await view.edge?.geometryMerger.add(new BoxGeometry(), edgeMap, 1);
+      Object.assign(view.edge?.geometryMerger ?? {}, {
+        convert: async () => {
+          throw new Error("conversion failed");
+        },
+      });
+
+      await expect(view[method]()).rejects.toThrow("conversion failed");
+      expect(view.edge?.parent).toBeNull();
+    },
+  );
 });

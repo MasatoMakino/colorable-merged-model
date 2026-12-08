@@ -60,7 +60,12 @@ export class ColorableMergedView extends Group {
     }
   }
 
+  /**
+   * The edge geometry is set when the promise resolves, not when this method
+   * returns. Rejects while the edge merge is pending, before the body is merged again.
+   */
   public async merge() {
+    this.assertEdgeNotPending();
     await Promise.all([this.body?.geometryMerger.merge(), this.edge?.geometryMerger.merge()]);
   }
 
@@ -70,13 +75,27 @@ export class ColorableMergedView extends Group {
    * The body geometry is set when this method returns. The edge leaves the
    * view until its geometry is set, and returns to the view when the promise
    * resolves. Materials and color changes work while the edges are pending.
+   * The promise settles after both the body and the edge merge settle.
    * See EdgeGeometryMerger.mergeDeferred for the failure case.
    */
-  public mergeWithDeferredEdges(): Promise<void> {
-    // GeometryMerger.merge of the body has no await, so it sets the geometry synchronously.
+  public async mergeWithDeferredEdges(): Promise<void> {
+    this.assertEdgeNotPending();
+    // Both calls run before the first await. GeometryMerger.merge of the body
+    // has no await, so it sets the geometry synchronously.
     const bodyMerged = this.body?.geometryMerger.merge();
     const edgeMerged = this.edge?.geometryMerger.mergeDeferred();
-    return Promise.all([bodyMerged, edgeMerged]).then(() => undefined);
+    const results = await Promise.allSettled([bodyMerged, edgeMerged]);
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+
+  private assertEdgeNotPending(): void {
+    if (this.edge?.geometryMerger.isMergePending) {
+      throw new Error(
+        "ColorableMergedView: the edge merge is pending; merge() and mergeWithDeferredEdges() are not allowed until it settles",
+      );
+    }
   }
 
   /**

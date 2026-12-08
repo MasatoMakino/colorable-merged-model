@@ -20,11 +20,19 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   readonly option: Option;
   readonly geometries: BufferGeometry[] = [];
   private isSourceReleased = false;
-  protected isMergePending = false;
+  protected mergePending = false;
 
   constructor(object3D: ColorableMergedBody | ColorableMergedEdge, option: Option) {
     this.object3D = object3D;
     this.option = option;
+  }
+
+  /**
+   * True while a merge is generating geometries. add(), merge(), and
+   * clearSourceGeometries() throw until it is false.
+   */
+  public get isMergePending(): boolean {
+    return this.mergePending;
   }
 
   /**
@@ -90,7 +98,7 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   }
 
   private assertNotPending(): void {
-    if (this.isMergePending) {
+    if (this.mergePending) {
       throw new Error(
         "GeometryMerger: a merge is pending; add(), merge(), and clearSourceGeometries() are not allowed until it settles",
       );
