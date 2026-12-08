@@ -21,6 +21,18 @@ export interface ChangeColorParam {
 }
 
 /**
+ * Waits for every merge, so the caller can act on the view after a rejection.
+ */
+async function settleAll(merges: (Promise<void> | undefined)[]): Promise<void> {
+  const results = await Promise.allSettled(
+    merges.filter((merge): merge is Promise<void> => merge != null),
+  );
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+  }
+}
+
+/**
  * 色変更が可能なモデル。
  *
  * 半透明なモデルと、エッジの組み合わせで構成される。
@@ -62,11 +74,11 @@ export class ColorableMergedView extends Group {
 
   /**
    * The edge geometry is set when the promise resolves, not when this method
-   * returns. Rejects while the edge merge is pending, before the body is merged again.
+   * returns. The promise settles after both the body and the edge merge settle.
    */
   public async merge() {
     this.assertEdgeNotPending();
-    await Promise.all([this.body?.geometryMerger.merge(), this.edge?.geometryMerger.merge()]);
+    await settleAll([this.body?.geometryMerger.merge(), this.edge?.geometryMerger.merge()]);
   }
 
   /**
@@ -84,10 +96,7 @@ export class ColorableMergedView extends Group {
     // has no await, so it sets the geometry synchronously.
     const bodyMerged = this.body?.geometryMerger.merge();
     const edgeMerged = this.edge?.geometryMerger.mergeDeferred();
-    const results = await Promise.allSettled([bodyMerged, edgeMerged]);
-    for (const result of results) {
-      if (result.status === "rejected") throw result.reason;
-    }
+    await settleAll([bodyMerged, edgeMerged]);
   }
 
   private assertEdgeNotPending(): void {
@@ -96,17 +105,5 @@ export class ColorableMergedView extends Group {
         "ColorableMergedView: the edge merge is pending; merge() and mergeWithDeferredEdges() are not allowed until it settles",
       );
     }
-  }
-
-  /**
-   * Release the pre-merge geometries held by the body and edge mergers.
-   *
-   * See GeometryMerger.clearSourceGeometries for the ownership contract and
-   * for the restrictions that apply after the release.
-   */
-  public clearSourceGeometries(): void {
-    // The edge goes first: it throws while its merge is pending, before the body is released.
-    this.edge?.geometryMerger.clearSourceGeometries();
-    this.body?.geometryMerger.clearSourceGeometries();
   }
 }

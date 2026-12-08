@@ -116,7 +116,6 @@ const build = async (method: "deferred" | "merge") => {
   }
   lines.push(`edges merged:${(performance.now() - start).toFixed(1)} ms`);
   status.textContent = lines.join("\n");
-  view.clearSourceGeometries();
 };
 
 // Colors keep changing while the edges are pending; the edge material applies them when the edges appear.

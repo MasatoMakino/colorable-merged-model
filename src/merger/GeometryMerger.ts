@@ -18,8 +18,8 @@ import {
 export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableMergedEdgeParam> {
   readonly object3D: ColorableMergedBody | ColorableMergedEdge;
   readonly option: Option;
-  readonly geometries: BufferGeometry[] = [];
-  private isSourceReleased = false;
+  private readonly geometries: BufferGeometry[] = [];
+  private isMerged = false;
   protected mergePending = false;
 
   constructor(object3D: ColorableMergedBody | ColorableMergedEdge, option: Option) {
@@ -28,37 +28,31 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   }
 
   /**
-   * True while a merge is generating geometries. add(), merge(), and
-   * clearSourceGeometries() throw until it is false.
+   * True while a merge is generating geometries. add() and merge() reject
+   * until it is false.
    */
   public get isMergePending(): boolean {
     return this.mergePending;
   }
 
   /**
-   * Release the merger's references to the geometries accumulated by
-   * {@link add}. Call this after the final {@link merge}; subsequent
-   * {@link add} and {@link merge} calls throw. It also throws while an edge
-   * merge is pending, because that merge still reads the geometries.
-   *
-   * Ownership contract: geometries passed to {@link add} are handed over to the
+   * Ownership contract: geometries passed to add() are handed over to the
    * merger. BodyGeometryMerger mutates them in place, and EdgeGeometryMerger
-   * reads them when the merge runs, so keep them unchanged until the merge settles.
-   * They are never rendered after {@link merge}, so the merger holds no GPU
-   * resource for them and this method does not call `dispose()`; disposing the
-   * originals, and any memory still reachable from the caller, remains the
-   * caller's responsibility.
+   * reads them when the merge runs, so keep them unchanged until the merge
+   * settles. They are never rendered after merge(). The merger drops its
+   * references when the merge settles and does not call `dispose()`;
+   * disposing them, and releasing the caller's own references, stays with the caller.
+   *
+   * Rejects after a settled merge(), also when the merge settles before the
+   * conversion of this geometry ends.
    */
-  public clearSourceGeometries(): void {
-    this.assertNotPending();
-    this.geometries.length = 0;
-    this.isSourceReleased = true;
-  }
-
   public async add(geometry: BufferGeometry, colorMap: TweenableColorMap, index: number) {
     this.assertMutable();
     const uniformIndex = colorMap.getUniformIndex(index);
-    this.geometries.push(await this.toMergeSource(geometry, uniformIndex));
+    const source = await this.toMergeSource(geometry, uniformIndex);
+    // A merge() that settled during the conversion never merges this source.
+    this.assertMutable();
+    this.geometries.push(source);
   }
 
   protected async toMergeSource(
@@ -84,38 +78,61 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   }
 
   /**
-   * merge() removes object3D from its parent when geometries is empty.
-   * Without this guard, a second merge() after the release would silently take
-   * that branch and detach an already merged object.
+   * The sources are released after a merge, so a second merge would detach
+   * the merged object, or replace its geometry without disposing it.
    */
   protected assertMutable(): void {
-    if (this.isSourceReleased) {
-      throw new Error(
-        "GeometryMerger: source geometries were released by clearSourceGeometries(); add()/merge() are no longer allowed",
-      );
+    if (this.isMerged) {
+      throw new Error("GeometryMerger: merge() has settled; add() and merge() are not allowed");
     }
-    this.assertNotPending();
-  }
-
-  private assertNotPending(): void {
     if (this.mergePending) {
       throw new Error(
-        "GeometryMerger: a merge is pending; add(), merge(), and clearSourceGeometries() are not allowed until it settles",
+        "GeometryMerger: a merge is pending; add() and merge() are not allowed until it settles",
       );
     }
   }
 
+  /**
+   * Rejects after a settled merge(), whether it resolved or rejected. An empty
+   * merge also settles the merger: it removes object3D from its parent. When
+   * the geometries cannot be merged, it rejects and removes object3D from its parent.
+   */
   async merge(): Promise<void> {
     this.assertMutable();
-    this.applyMerge();
+    try {
+      this.applyMerge(this.geometries);
+    } finally {
+      this.geometries.length = 0;
+    }
   }
 
-  protected applyMerge(): void {
-    if (this.geometries.length === 0) {
-      this.object3D.parent?.remove(this.object3D);
-      return;
-    }
+  /**
+   * Called when a merge settles. add() and merge() reject afterwards.
+   */
+  protected markMerged(): void {
+    this.isMerged = true;
+  }
 
-    this.object3D.geometry = BufferGeometryUtils.mergeGeometries(this.geometries);
+  /**
+   * Returns true when it sets the merged geometry, and false when it removes
+   * object3D from its parent because there is nothing to merge. Throws when
+   * the geometries cannot be merged, and removes object3D from its parent, so
+   * the object without a merged geometry is not rendered or raycast.
+   */
+  protected applyMerge(geometries: BufferGeometry[]): boolean {
+    this.markMerged();
+    if (geometries.length === 0) {
+      this.object3D.parent?.remove(this.object3D);
+      return false;
+    }
+    const merged = BufferGeometryUtils.mergeGeometries(geometries);
+    if (merged == null) {
+      this.object3D.parent?.remove(this.object3D);
+      throw new Error(
+        "GeometryMerger: the geometries cannot be merged; they need compatible attributes, morph attributes, and index usage",
+      );
+    }
+    this.object3D.geometry = merged;
+    return true;
   }
 }
