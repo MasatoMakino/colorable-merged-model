@@ -301,14 +301,15 @@ For detailed information about available events and event handling, please refer
 
 ### Geometry Ownership
 
-Each `GeometryMerger` accepts one merge. When `merge()` succeeds, the merger drops its references to the geometries that were passed to `add()`, so it keeps no duplicate of the merged data.
+Each `GeometryMerger` accepts one merge. When `merge()` settles, the merger drops its references to the geometries that were passed to `add()`, so it keeps no duplicate of the merged data.
 
 - Geometries passed to `add()` are handed over to the merger. `BodyGeometryMerger` mutates them in place, so do not reuse them elsewhere.
 - `EdgeGeometryMerger` reads the geometries when the merge runs, not when you call `add()`. Keep them unchanged until the merge settles.
 - `EdgeGeometryMerger.add()` rejects a geometry without a `position` attribute.
 - The merger only drops its own references. Memory that is still reachable from your own code, such as a retained `gltf.scene`, stays allocated.
 - The merger does not call `dispose()` on the geometries passed to `add()`. They are not rendered after `merge()`, so disposing them stays your responsibility.
-- After a successful `merge()`, `add()` and `merge()` throw. A `merge()` without added geometries also counts: it removes the object from its parent. To build another model, create another `ColorableMergedView`.
+- After `merge()` settles, `add()` and `merge()` throw. A `merge()` without added geometries also counts: it removes the object from its parent. To build another model, create another `ColorableMergedView`.
+- A failed `merge()` also settles the merger. The promise rejects and the object leaves its parent. This happens when the edge generation fails, or when the geometries do not share the same attributes and index usage. To retry, create another `ColorableMergedView`.
 
 ## Performance Considerations
 

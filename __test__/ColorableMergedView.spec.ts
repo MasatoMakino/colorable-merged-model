@@ -227,4 +227,20 @@ describe("ColorableMergedView.mergeWithDeferredEdges", () => {
       expect(view.edge?.parent).toBeNull();
     },
   );
+
+  test("a failed edge generation settles the edge merger, so a retry rejects and the merger keeps no source", async () => {
+    const view = new ColorableMergedView({ edgeOption: { color: [1, 1, 1, 1] } });
+    const edgeMap = new TweenableColorMap("colors");
+    edgeMap.add([1, 1, 1, 1], 1);
+    await view.edge?.geometryMerger.add(new BoxGeometry(), edgeMap, 1);
+    Object.assign(view.edge?.geometryMerger ?? {}, {
+      convert: async () => {
+        throw new Error("conversion failed");
+      },
+    });
+    await expect(view.merge()).rejects.toThrow("conversion failed");
+
+    await expect(view.edge?.geometryMerger.add(new BoxGeometry(), edgeMap, 1)).rejects.toThrow();
+    await expect(view.merge()).rejects.toThrow("merge() has settled");
+  });
 });

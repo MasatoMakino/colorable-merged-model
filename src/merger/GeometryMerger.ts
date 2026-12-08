@@ -40,10 +40,10 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
    * merger. BodyGeometryMerger mutates them in place, and EdgeGeometryMerger
    * reads them when the merge runs, so keep them unchanged until the merge
    * settles. They are never rendered after merge(). The merger drops its
-   * references when the merge succeeds and does not call `dispose()`;
+   * references when the merge settles and does not call `dispose()`;
    * disposing them, and releasing the caller's own references, stays with the caller.
    *
-   * Throws after a successful merge().
+   * Throws after a settled merge().
    */
   public async add(geometry: BufferGeometry, colorMap: TweenableColorMap, index: number) {
     this.assertMutable();
@@ -79,7 +79,7 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
    */
   protected assertMutable(): void {
     if (this.isMerged) {
-      throw new Error("GeometryMerger: merge() has completed; add() and merge() are not allowed");
+      throw new Error("GeometryMerger: merge() has settled; add() and merge() are not allowed");
     }
     if (this.mergePending) {
       throw new Error(
@@ -89,27 +89,45 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   }
 
   /**
-   * Throws after a successful merge(). An empty merge also completes the
-   * merger: it removes object3D from its parent.
+   * Throws after a settled merge(), whether it resolved or rejected. An empty
+   * merge also settles the merger: it removes object3D from its parent.
    */
   async merge(): Promise<void> {
     this.assertMutable();
-    this.applyMerge(this.geometries);
-    this.geometries.length = 0;
+    try {
+      this.applyMerge(this.geometries);
+    } finally {
+      this.geometries.length = 0;
+    }
+  }
+
+  /**
+   * Called when a merge settles. add() and merge() throw afterwards.
+   */
+  protected markMerged(): void {
+    this.isMerged = true;
   }
 
   /**
    * Returns true when it sets the merged geometry, and false when it removes
-   * object3D from its parent because there is nothing to merge.
+   * object3D from its parent because there is nothing to merge. Throws when
+   * the geometries cannot be merged, and removes object3D from its parent, so
+   * the object without a merged geometry is not rendered or raycast.
    */
   protected applyMerge(geometries: BufferGeometry[]): boolean {
-    const hasGeometry = geometries.length > 0;
-    if (hasGeometry) {
-      this.object3D.geometry = BufferGeometryUtils.mergeGeometries(geometries);
-    } else {
+    this.markMerged();
+    if (geometries.length === 0) {
       this.object3D.parent?.remove(this.object3D);
+      return false;
     }
-    this.isMerged = true;
-    return hasGeometry;
+    const merged = BufferGeometryUtils.mergeGeometries(geometries);
+    if (merged == null) {
+      this.object3D.parent?.remove(this.object3D);
+      throw new Error(
+        "GeometryMerger: the geometries cannot be merged; they must share the same attributes and index usage",
+      );
+    }
+    this.object3D.geometry = merged;
+    return true;
   }
 }

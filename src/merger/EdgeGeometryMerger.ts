@@ -33,7 +33,8 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
   /**
    * A second call before the promise settles throws: both calls would read
    * the same sources and merge the edges twice. When the generation fails,
-   * object3D leaves its parent, as with {@link mergeDeferred}.
+   * object3D leaves its parent, as with {@link mergeDeferred}, and the merger
+   * settles: add() and merge() throw afterwards.
    */
   override async merge(): Promise<void> {
     this.assertMutable();
@@ -49,7 +50,7 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    * shader that it built for a geometry without attributes. When the promise
    * resolves, object3D returns to the same parent, unless the caller has added
    * it to another parent meanwhile. When the generation fails, the promise
-   * rejects and object3D stays detached.
+   * rejects, object3D stays detached, and the merger settles.
    */
   async mergeDeferred(): Promise<void> {
     this.assertMutable();
@@ -72,8 +73,10 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
       return await this.generateEdges();
     } catch (error) {
       this.object3D.parent?.remove(this.object3D);
+      this.markMerged();
       throw error;
     } finally {
+      this.sources.length = 0;
       this.mergePending = false;
     }
   }
@@ -82,11 +85,9 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    * Returns the edges in add() order, whatever order the conversions complete in.
    */
   private async generateEdges(): Promise<BufferGeometry[]> {
-    const converted = await Promise.all(
+    return Promise.all(
       this.sources.map((source) => this.toMergeSource(source.geometry, source.uniformIndex)),
     );
-    this.sources.length = 0;
-    return converted;
   }
 
   protected override async convert(geometry: BufferGeometry) {
