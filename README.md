@@ -137,6 +137,7 @@ const view = new ColorableMergedView({
 **Key Methods:**
 
 - `merge(): Promise<void>` - Merges all added geometries
+- `mergeWithDeferredEdges(): Promise<void>` - Merges the body before it returns, and resolves when the edges are merged
 - `clearSourceGeometries(): void` - Releases the pre-merge geometries held by the body and edge mergers
 - `getGeometryID(name: string): number` - Extracts geometry ID from name (customizable)
 
@@ -238,6 +239,27 @@ async function createMultipleBoxes() {
 }
 ```
 
+### Merging the Body Before the Edges
+
+Edge generation takes most of the merge time. To show the body before the edges exist, call `mergeWithDeferredEdges()` instead of `merge()`:
+
+```typescript
+const edgesMerged = view.mergeWithDeferredEdges();
+
+// The body geometry is set here. Apply the materials and show the view.
+view.body.material = new ColorableMergedBodyMaterial(bodyColors);
+view.edge.material = new ColorableMergedEdgeMaterial(edgeColors);
+scene.add(view);
+
+await edgesMerged;
+```
+
+- `edgeColors` keeps the color changes that you make while the edges are pending. The edge material applies them.
+- The edge leaves the view until its geometry is set. An edge without geometry would make raycasting throw.
+- The edge returns to the view when the promise resolves. If the edge generation fails, the promise rejects and the edge stays out of the view.
+- The edges are generated after the calling task ends. The body is not guaranteed to render before the edges.
+- While the edges are pending, `add()`, `merge()`, `clearSourceGeometries()`, and another `mergeWithDeferredEdges()` throw.
+
 ### Custom Geometry ID Extraction
 
 By default, the library expects geometry names to follow the pattern `{prefix}_{category}_{id}`. You can customize this:
@@ -284,14 +306,16 @@ view.clearSourceGeometries();
 Ownership contract:
 
 - Geometries passed to `add()` are handed over to the merger. `BodyGeometryMerger` mutates them in place, so do not reuse them elsewhere.
+- `EdgeGeometryMerger` reads the geometries when the merge runs, not when you call `add()`. Keep them unchanged until the merge settles.
 - `clearSourceGeometries()` only drops the merger's references. Memory that is still reachable from your own code - a retained `gltf.scene`, for example - is not freed.
 - `clearSourceGeometries()` does not call `dispose()`. The pre-merge geometries are not rendered after `merge()`, so disposing the originals stays your responsibility.
 - After the release, `add()` and `merge()` throw. Add and merge everything before calling it.
+- While `mergeWithDeferredEdges()` is pending, `clearSourceGeometries()` throws. Call it after the promise resolves.
 - `ColorableMergedView.clearSourceGeometries()` forwards the call to both the body and the edge merger.
 
 ## Performance Considerations
 
-- Geometry Merging: Always call `view.merge()` after adding all geometries and before applying materials
+- Geometry Merging: Always call `view.merge()` or `view.mergeWithDeferredEdges()` after adding all geometries and before applying materials
 - Batch Operations: Add multiple geometries in parallel using `Promise.all()` for better performance
 - Memory Management: Dispose of geometries after merging if they're no longer needed
 

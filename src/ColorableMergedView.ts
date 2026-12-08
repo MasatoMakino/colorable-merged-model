@@ -65,13 +65,29 @@ export class ColorableMergedView extends Group {
   }
 
   /**
+   * Merge the body now and the edges later.
+   *
+   * The body geometry is set when this method returns. The edge leaves the
+   * view until its geometry is set, and returns to the view when the promise
+   * resolves. Materials and color changes work while the edges are pending.
+   * See EdgeGeometryMerger.mergeDeferred for the failure case.
+   */
+  public mergeWithDeferredEdges(): Promise<void> {
+    // GeometryMerger.merge of the body has no await, so it sets the geometry synchronously.
+    const bodyMerged = this.body?.geometryMerger.merge();
+    const edgeMerged = this.edge?.geometryMerger.mergeDeferred();
+    return Promise.all([bodyMerged, edgeMerged]).then(() => undefined);
+  }
+
+  /**
    * Release the pre-merge geometries held by the body and edge mergers.
    *
    * See GeometryMerger.clearSourceGeometries for the ownership contract and
    * for the restrictions that apply after the release.
    */
   public clearSourceGeometries(): void {
-    this.body?.geometryMerger.clearSourceGeometries();
+    // The edge goes first: it throws while its merge is pending, before the body is released.
     this.edge?.geometryMerger.clearSourceGeometries();
+    this.body?.geometryMerger.clearSourceGeometries();
   }
 }
