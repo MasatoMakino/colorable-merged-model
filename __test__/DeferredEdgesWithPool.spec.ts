@@ -2,6 +2,8 @@ import {
   BoxGeometry,
   BufferGeometry,
   Float32BufferAttribute,
+  InterleavedBuffer,
+  InterleavedBufferAttribute,
   SphereGeometry,
   TorusKnotGeometry,
   Vector3,
@@ -34,9 +36,14 @@ describe("ColorableMergedView.mergeWithDeferredEdges with an edgeWorkerPool", ()
     new TorusKnotGeometry(1, 0.3, 64, 12).translate(9, 0, 0),
   ];
 
+  // Without computeBoundsInWorker, the view uses the default of the option.
   const createView = async (
     edgeWorkerPool?: EdgeWorkerPool,
-    { computeBoundsInWorker = true, geometries = sources() } = {},
+    {
+      computeBoundsInWorker,
+      geometries = sources(),
+      edgeDetail,
+    }: { computeBoundsInWorker?: boolean; geometries?: BufferGeometry[]; edgeDetail?: number } = {},
   ) => {
     const view = new ColorableMergedView({
       edgeOption: {
@@ -44,6 +51,7 @@ describe("ColorableMergedView.mergeWithDeferredEdges with an edgeWorkerPool", ()
         useFastEdgesGeometry: true,
         edgeWorkerPool,
         computeBoundsInWorker,
+        edgeDetail,
       },
     });
     const edgeMap = new TweenableColorMap("colors");
@@ -68,6 +76,46 @@ describe("ColorableMergedView.mergeWithDeferredEdges with an edgeWorkerPool", ()
     }
     expect(deferred.edge?.parent).toBe(deferred);
     expect(FakeEdgeWorker.instances.length).toBeGreaterThan(0);
+    pool.terminate();
+  });
+
+  test("the pool applies the edgeDetail of the edge option, as merge() does", async () => {
+    const pool = createPool();
+    const deferred = await createView(pool, { edgeDetail: 30 });
+    await deferred.mergeWithDeferredEdges();
+    const eager = await createView(undefined, { edgeDetail: 30 });
+    await eager.merge();
+
+    expect(deferred.edge?.geometry.getAttribute("position").array).toStrictEqual(
+      eager.edge?.geometry.getAttribute("position").array,
+    );
+    pool.terminate();
+  });
+
+  test("a large source with an interleaved position stays on the main thread, because the pool reads a plain position array", async () => {
+    const interleavedKnot = () => {
+      const geometry = new TorusKnotGeometry(1, 0.3, 64, 12);
+      const position = geometry.getAttribute("position");
+      const data = new Float32Array(position.count * 4);
+      for (let i = 0; i < position.count; i++) {
+        data.set([position.getX(i), position.getY(i), position.getZ(i)], i * 4);
+      }
+      geometry.setAttribute(
+        "position",
+        new InterleavedBufferAttribute(new InterleavedBuffer(data, 4), 3, 0),
+      );
+      return geometry;
+    };
+    const pool = createPool();
+    const deferred = await createView(pool, { geometries: [interleavedKnot()] });
+    await deferred.mergeWithDeferredEdges();
+    const eager = await createView(undefined, { geometries: [interleavedKnot()] });
+    await eager.merge();
+
+    expect(deferred.edge?.geometry.getAttribute("position").array).toStrictEqual(
+      eager.edge?.geometry.getAttribute("position").array,
+    );
+    expect(FakeEdgeWorker.instances.length).toBe(0);
     pool.terminate();
   });
 
