@@ -305,7 +305,7 @@ A relative URL resolves against the document, also for `wasmUrl`.
 - One pool can serve several views. Each worker keeps the largest memory that it has used. Call `edgeWorkerPool.terminate()` when no more edges are expected. After `terminate()`, the pool rejects every pending and later task.
 - When the worker or the WebAssembly module fails to load, the pool rejects every pending and later task, and `mergeWithDeferredEdges()` rejects.
 
-The workers also compute the bounds of the edges, so the first render of the edge does not compute them on the main thread. The edge geometry gets a `boundingBox` equal to that of `computeBoundingBox()`, and a `boundingSphere` that encloses the spheres of the geometries. With several geometries, this sphere is larger than that of `computeBoundingSphere()`. To let three.js compute both on the first render, set `computeBoundsInWorker: false` in `edgeOption`.
+The workers also compute the bounds of the edges, so the first render of the edge does not compute them on the main thread. The edge geometry gets a `boundingBox` equal to that of `computeBoundingBox()`, and a `boundingSphere` with the center of `computeBoundingSphere()`. Three.js draws transparent objects in the order of this center. The radius encloses the spheres of the geometries, so with several geometries it can be larger than that of `computeBoundingSphere()`. To let three.js compute both on the first render, set `computeBoundsInWorker: false` in `edgeOption`.
 
 The first render still uploads the merged geometries to the GPU and computes the bounds of the body on the main thread.
 
