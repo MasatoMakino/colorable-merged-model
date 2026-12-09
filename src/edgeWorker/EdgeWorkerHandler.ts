@@ -1,3 +1,4 @@
+import { computeBounds } from "./computeBounds.js";
 import { computeEdgesWasm, type EdgesWasmExports } from "./computeEdgesWasm.js";
 import type { EdgeWorkerRequest, EdgeWorkerResponse, EdgeWorkerTaskMessage } from "./messages.js";
 
@@ -57,7 +58,8 @@ export class EdgeWorkerHandler {
         task.thresholdDot,
         task.precision,
       );
-      this.post({ type: "done", id: task.id, position }, [position.buffer]);
+      const bounds = task.computeBounds ? computeBounds(position) : null;
+      this.post({ type: "done", id: task.id, position, bounds }, [position.buffer]);
     } catch (error) {
       this.post({ type: "taskError", id: task.id, message: errorMessage(error) }, []);
     }

@@ -1,5 +1,6 @@
-import { MathUtils } from "three";
+import { Box3, MathUtils, Sphere, Vector3 } from "three";
 import type {
+  EdgeBounds,
   EdgeWorkerInitMessage,
   EdgeWorkerResponse,
   EdgeWorkerTaskMessage,
@@ -14,6 +15,17 @@ export interface EdgeWorkerPoolOptions {
   maxWorkers?: number;
 }
 
+export interface EdgeWorkerResult {
+  position: Float32Array;
+  /**
+   * The values that `computeBoundingBox()` and `computeBoundingSphere()` of
+   * three.js give for the position array. Null when `computeBounds` is false,
+   * or when the position array is empty.
+   */
+  boundingBox: Box3 | null;
+  boundingSphere: Sphere | null;
+}
+
 interface EdgeTask {
   id: number;
   cost: number;
@@ -21,8 +33,18 @@ interface EdgeTask {
   index: Uint16Array | Uint32Array | null;
   thresholdDot: number;
   precision: number;
-  resolve: (position: Float32Array) => void;
+  computeBounds: boolean;
+  resolve: (result: EdgeWorkerResult) => void;
   reject: (error: Error) => void;
+}
+
+function toResult(position: Float32Array, bounds: EdgeBounds | null): EdgeWorkerResult {
+  if (bounds === null) return { position, boundingBox: null, boundingSphere: null };
+  return {
+    position,
+    boundingBox: new Box3(new Vector3(...bounds.min), new Vector3(...bounds.max)),
+    boundingSphere: new Sphere(new Vector3(...bounds.center), bounds.radius),
+  };
 }
 
 interface PoolWorker {
@@ -77,6 +99,8 @@ export class EdgeWorkerPool {
    * thresholdAngle, { precisionPoints })` for a geometry with this position
    * and index array.
    *
+   * With `computeBounds`, the worker also computes the bounds of the edges.
+   *
    * The pool copies the arrays when it posts the task to a worker, so keep
    * them unchanged until the promise settles. The tasks of one synchronous
    * batch start with the largest one.
@@ -86,7 +110,8 @@ export class EdgeWorkerPool {
     index: Uint16Array | Uint32Array | null,
     thresholdAngle = 1,
     precisionPoints = 6,
-  ): Promise<Float32Array> {
+    computeBounds = false,
+  ): Promise<EdgeWorkerResult> {
     if (this.failure !== null) return Promise.reject(this.failure);
     return new Promise((resolve, reject) => {
       this.queue.push({
@@ -96,6 +121,7 @@ export class EdgeWorkerPool {
         index,
         thresholdDot: Math.cos(MathUtils.DEG2RAD * thresholdAngle),
         precision: 10 ** precisionPoints,
+        computeBounds,
         resolve,
         reject,
       });
@@ -178,6 +204,7 @@ export class EdgeWorkerPool {
       index,
       thresholdDot: task.thresholdDot,
       precision: task.precision,
+      computeBounds: task.computeBounds,
     };
     poolWorker.worker.postMessage(
       message,
@@ -200,7 +227,7 @@ export class EdgeWorkerPool {
     poolWorker.running = null;
     this.idle.push(poolWorker);
     if (message.type === "done") {
-      task.resolve(message.position);
+      task.resolve(toResult(message.position, message.bounds));
     } else {
       task.reject(new Error(`EdgeWorkerPool: ${message.message}`));
     }

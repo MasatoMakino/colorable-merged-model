@@ -1,4 +1,11 @@
-import { BoxGeometry, type BufferGeometry, SphereGeometry, TorusKnotGeometry } from "three";
+import {
+  BoxGeometry,
+  BufferGeometry,
+  Float32BufferAttribute,
+  SphereGeometry,
+  TorusKnotGeometry,
+  Vector3,
+} from "three";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   ColorableMergedEdge,
@@ -27,12 +34,20 @@ describe("ColorableMergedView.mergeWithDeferredEdges with an edgeWorkerPool", ()
     new TorusKnotGeometry(1, 0.3, 64, 12).translate(9, 0, 0),
   ];
 
-  const createView = async (edgeWorkerPool?: EdgeWorkerPool) => {
+  const createView = async (
+    edgeWorkerPool?: EdgeWorkerPool,
+    { computeBoundsInWorker = true, geometries = sources() } = {},
+  ) => {
     const view = new ColorableMergedView({
-      edgeOption: { color: [1, 1, 1, 1], useFastEdgesGeometry: true, edgeWorkerPool },
+      edgeOption: {
+        color: [1, 1, 1, 1],
+        useFastEdgesGeometry: true,
+        edgeWorkerPool,
+        computeBoundsInWorker,
+      },
     });
     const edgeMap = new TweenableColorMap("colors");
-    for (const [i, geometry] of sources().entries()) {
+    for (const [i, geometry] of geometries.entries()) {
       edgeMap.add([1, 1, 1, 1], i);
       await view.edge?.geometryMerger.add(geometry, edgeMap, i);
     }
@@ -69,6 +84,51 @@ describe("ColorableMergedView.mergeWithDeferredEdges with an edgeWorkerPool", ()
     await view.merge();
     expect(view.edge?.parent).toBe(view);
     expect(FakeEdgeWorker.instances.length).toBe(0);
+  });
+
+  test("with a pool, the deferred edges carry a boundingBox equal to computeBoundingBox() and a boundingSphere that encloses every vertex, so the first render computes neither", async () => {
+    const pool = createPool();
+    const view = await createView(pool);
+    await view.mergeWithDeferredEdges();
+    const geometry = view.edge?.geometry as BufferGeometry;
+    const { boundingBox, boundingSphere } = geometry;
+
+    const expected = new BufferGeometry();
+    expected.setAttribute("position", geometry.getAttribute("position"));
+    expected.computeBoundingBox();
+    expect(boundingBox).toEqual(expected.boundingBox);
+    const position = geometry.getAttribute("position");
+    const vertex = new Vector3();
+    for (let i = 0; i < position.count; i++) {
+      vertex.fromBufferAttribute(position, i);
+      expect(boundingSphere?.distanceToPoint(vertex)).toBeLessThanOrEqual(1e-9);
+    }
+    pool.terminate();
+  });
+
+  test("a source without edges does not pull the boundingSphere to the origin", async () => {
+    const pool = createPool();
+    const empty = new BufferGeometry();
+    empty.setAttribute("position", new Float32BufferAttribute([], 3));
+    const view = await createView(pool, {
+      geometries: [
+        new TorusKnotGeometry(1, 0.3, 64, 12).translate(20, 0, 0),
+        empty,
+        new BoxGeometry(1, 1, 1).translate(25, 0, 0),
+      ],
+    });
+    await view.mergeWithDeferredEdges();
+    expect(view.edge?.geometry.boundingSphere?.containsPoint(new Vector3())).toBe(false);
+    pool.terminate();
+  });
+
+  test("computeBoundsInWorker: false leaves the bounds to three.js", async () => {
+    const pool = createPool();
+    const view = await createView(pool, { computeBoundsInWorker: false });
+    await view.mergeWithDeferredEdges();
+    expect(view.edge?.geometry.boundingBox).toBeNull();
+    expect(view.edge?.geometry.boundingSphere).toBeNull();
+    pool.terminate();
   });
 
   test("an edgeWorkerPool without useFastEdgesGeometry throws at construction, because the pool output is that of FastEdgesGeometry", () => {

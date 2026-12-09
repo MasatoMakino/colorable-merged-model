@@ -1,5 +1,12 @@
+/// <reference types="node" />
 import { readdirSync, readFileSync } from "node:fs";
-import { BoxGeometry, type BufferGeometry, SphereGeometry, TorusKnotGeometry } from "three";
+import {
+  BoxGeometry,
+  BufferGeometry,
+  Float32BufferAttribute,
+  SphereGeometry,
+  TorusKnotGeometry,
+} from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EdgeWorkerPool, FastEdgesGeometry } from "../src";
 import { FakeEdgeWorker, installFakeEdgeWorker } from "./FakeEdgeWorker.js";
@@ -38,9 +45,30 @@ describe("EdgeWorkerPool", () => {
     const results = await Promise.all(
       geometries.map((geometry) => pool.generate(...arraysOf(geometry), 7)),
     );
-    results.forEach((position, i) => {
-      expect(position).toStrictEqual(fastEdges(geometries[i], 7));
+    results.forEach((result, i) => {
+      expect(result.position).toStrictEqual(fastEdges(geometries[i], 7));
     });
+    pool.terminate();
+  });
+
+  it("with computeBounds, the bounds equal those that three.js computes for the same edges, so the first render can skip computing them", async () => {
+    const pool = createPool();
+    const geometry = new TorusKnotGeometry(1, 0.3, 64, 16).translate(5, -2, 1);
+    const result = await pool.generate(...arraysOf(geometry), 7, 6, true);
+    const expected = new BufferGeometry();
+    expected.setAttribute("position", new Float32BufferAttribute(fastEdges(geometry, 7), 3));
+    expected.computeBoundingBox();
+    expected.computeBoundingSphere();
+    expect(result.boundingBox).toEqual(expected.boundingBox);
+    expect(result.boundingSphere).toEqual(expected.boundingSphere);
+    pool.terminate();
+  });
+
+  it("without computeBounds, the result has no bounds, so three.js computes them when it needs them", async () => {
+    const pool = createPool();
+    const result = await pool.generate(...arraysOf(new TorusKnotGeometry(1, 0.3, 64, 16)), 7);
+    expect(result.boundingBox).toBeNull();
+    expect(result.boundingSphere).toBeNull();
     pool.terminate();
   });
 

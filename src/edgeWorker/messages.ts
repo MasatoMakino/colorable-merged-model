@@ -11,14 +11,25 @@ export interface EdgeWorkerTaskMessage {
   index: Uint16Array | Uint32Array | null;
   thresholdDot: number;
   precision: number;
+  computeBounds: boolean;
 }
 
 export type EdgeWorkerRequest = EdgeWorkerInitMessage | EdgeWorkerTaskMessage;
+
+/** The boundingBox (min, max) and the boundingSphere (center, radius) of the edges. */
+export interface EdgeBounds {
+  min: [number, number, number];
+  max: [number, number, number];
+  center: [number, number, number];
+  radius: number;
+}
 
 export interface EdgeWorkerDoneMessage {
   type: "done";
   id: number;
   position: Float32Array;
+  /** Null when the task did not ask for the bounds, or when the edges are empty. */
+  bounds: EdgeBounds | null;
 }
 
 /** The module failed to load, so no task of this worker can run. */

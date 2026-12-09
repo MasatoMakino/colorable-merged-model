@@ -1,8 +1,9 @@
-import { BufferGeometry, EdgesGeometry, Float32BufferAttribute } from "three";
+import { Box3, BufferGeometry, EdgesGeometry, Float32BufferAttribute, Sphere } from "three";
 import type { EdgeWorkerPool } from "../EdgeWorkerPool.js";
 import {
   type ColorableMergedEdgeParam,
   FastEdgesGeometry,
+  readGeometryCount,
   type TweenableColorMap,
 } from "../index.js";
 import { GeometryMerger } from "./GeometryMerger.js";
@@ -128,7 +129,11 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
         : await Promise.all(
             this.sources.map((source) => this.toMergeSource(source.geometry, source.uniformIndex)),
           );
-      return this.applyMerge(edges);
+      const merged = this.applyMerge(edges);
+      if (merged && deferred && this.computesBounds()) {
+        this.setMergedBounds(edges);
+      }
+      return merged;
     } catch (error) {
       this.object3D.parent?.remove(this.object3D);
       this.markMerged();
@@ -144,6 +149,27 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    * others in later tasks, after the pool has posted its tasks to the workers,
    * and yields between slices so that frames can render.
    */
+  private computesBounds(): boolean {
+    return this.option.edgeWorkerPool !== undefined && this.option.computeBoundsInWorker !== false;
+  }
+
+  /**
+   * Each source carries its own bounds, or none when it has no edges. A
+   * sphere of radius 0 at the origin, which three.js gives an empty geometry,
+   * would pull the union to the origin.
+   */
+  private setMergedBounds(edges: BufferGeometry[]): void {
+    const box = new Box3();
+    const sphere = new Sphere();
+    for (const source of edges) {
+      if (source.boundingBox) box.union(source.boundingBox);
+      if (source.boundingSphere) sphere.union(source.boundingSphere);
+    }
+    if (sphere.isEmpty()) return;
+    this.object3D.geometry.boundingBox = box;
+    this.object3D.geometry.boundingSphere = sphere;
+  }
+
   private generateDeferred(): Promise<BufferGeometry[]> {
     const pool = this.option.edgeWorkerPool;
     const mainThreadSources: MainThreadSource[] = [];
@@ -184,7 +210,12 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
       for (const [i, entry] of entries.entries()) {
         if (isFailed()) return;
         try {
-          entry.resolve(await this.toMergeSource(entry.source.geometry, entry.source.uniformIndex));
+          const edges = await this.toMergeSource(entry.source.geometry, entry.source.uniformIndex);
+          if (this.computesBounds() && readGeometryCount(edges) > 0) {
+            edges.computeBoundingBox();
+            edges.computeBoundingSphere();
+          }
+          entry.resolve(edges);
         } catch (error) {
           for (const rest of entries.slice(i)) rest.reject(error);
           return;
@@ -204,9 +235,17 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
     input: PoolInput,
     uniformIndex: number,
   ): Promise<BufferGeometry> {
-    const position = await pool.generate(input.position, input.index, this.option.edgeDetail);
+    const result = await pool.generate(
+      input.position,
+      input.index,
+      this.option.edgeDetail,
+      undefined,
+      this.computesBounds(),
+    );
     const edges = new BufferGeometry();
-    edges.setAttribute("position", new Float32BufferAttribute(position, 3));
+    edges.setAttribute("position", new Float32BufferAttribute(result.position, 3));
+    edges.boundingBox = result.boundingBox;
+    edges.boundingSphere = result.boundingSphere;
     return this.withModelIndex(edges, uniformIndex);
   }
 
