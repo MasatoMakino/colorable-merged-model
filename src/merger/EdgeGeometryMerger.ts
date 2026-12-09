@@ -1,4 +1,11 @@
-import { Box3, BufferGeometry, EdgesGeometry, Float32BufferAttribute, Sphere } from "three";
+import {
+  Box3,
+  BufferGeometry,
+  EdgesGeometry,
+  Float32BufferAttribute,
+  Sphere,
+  Vector3,
+} from "three";
 import type { EdgeWorkerPool } from "../EdgeWorkerPool.js";
 import {
   type ColorableMergedEdgeParam,
@@ -154,20 +161,27 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
   }
 
   /**
-   * Each source carries its own bounds, or none when it has no edges. A
-   * sphere of radius 0 at the origin, which three.js gives an empty geometry,
-   * would pull the union to the origin.
+   * Each source carries its own bounds, or none when it has no edges. The
+   * sphere center is the center of the merged box, as in
+   * computeBoundingSphere(): three.js sorts transparent objects by it, so
+   * another center changes the draw order of the body and the edge.
    */
   private setMergedBounds(edges: BufferGeometry[]): void {
     const box = new Box3();
-    const sphere = new Sphere();
     for (const source of edges) {
       if (source.boundingBox) box.union(source.boundingBox);
-      if (source.boundingSphere) sphere.union(source.boundingSphere);
     }
-    if (sphere.isEmpty()) return;
+    if (box.isEmpty()) return;
+    const center = box.getCenter(new Vector3());
+    let radius = 0;
+    for (const source of edges) {
+      if (source.boundingSphere) {
+        const { center: sourceCenter, radius: sourceRadius } = source.boundingSphere;
+        radius = Math.max(radius, center.distanceTo(sourceCenter) + sourceRadius);
+      }
+    }
     this.object3D.geometry.boundingBox = box;
-    this.object3D.geometry.boundingSphere = sphere;
+    this.object3D.geometry.boundingSphere = new Sphere(center, radius);
   }
 
   private generateDeferred(): Promise<BufferGeometry[]> {

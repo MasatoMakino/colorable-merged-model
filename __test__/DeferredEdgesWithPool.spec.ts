@@ -106,6 +106,19 @@ describe("ColorableMergedView.mergeWithDeferredEdges with an edgeWorkerPool", ()
     pool.terminate();
   });
 
+  test("the boundingSphere has the center of computeBoundingSphere(), because three.js draws transparent objects in the order of that center, so the body and the edge keep their draw order", async () => {
+    const pool = createPool();
+    const view = await createView(pool);
+    await view.mergeWithDeferredEdges();
+    const geometry = view.edge?.geometry as BufferGeometry;
+
+    const expected = new BufferGeometry();
+    expected.setAttribute("position", geometry.getAttribute("position"));
+    expected.computeBoundingSphere();
+    expect(geometry.boundingSphere?.center).toEqual(expected.boundingSphere?.center);
+    pool.terminate();
+  });
+
   test("a source without edges does not pull the boundingSphere to the origin", async () => {
     const pool = createPool();
     const empty = new BufferGeometry();

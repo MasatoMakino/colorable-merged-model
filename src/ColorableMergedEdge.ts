@@ -17,9 +17,10 @@ export interface ColorableMergedEdgeParam {
    * With `edgeWorkerPool`, sets the boundingBox and the boundingSphere of the
    * deferred edge geometry, so the first render does not compute them. The
    * workers compute the bounds of their sources. The boundingBox equals that
-   * of `computeBoundingBox()`. The boundingSphere encloses the spheres of the
-   * sources, and is larger than that of `computeBoundingSphere()` when there
-   * are several sources. Default: true. With false, three.js computes both
+   * of `computeBoundingBox()`. The boundingSphere has the center of
+   * `computeBoundingSphere()`, which sets the draw order of transparent
+   * objects, and a radius that encloses the spheres of the sources. With
+   * several sources, the radius can be larger. Default: true. With false, three.js computes both
    * when it first needs them. Without `edgeWorkerPool`, this has no effect.
    */
   computeBoundsInWorker?: boolean;
