@@ -59,7 +59,13 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
     geometry: BufferGeometry,
     uniformIndex: number,
   ): Promise<BufferGeometry> {
-    const convertedGeometry = await this.convert(geometry);
+    return this.withModelIndex(await this.convert(geometry), uniformIndex);
+  }
+
+  protected withModelIndex(
+    convertedGeometry: BufferGeometry,
+    uniformIndex: number,
+  ): BufferGeometry {
     const n = readGeometryCount(convertedGeometry);
     // Float32 keeps the attribute a float input on every renderer, which the ShaderMaterials also declare.
     // NodeMaterials declare a 16-bit integer array as an integer input, but WebGL binds it as float.

@@ -78,6 +78,15 @@ Violating any of these breaks bit-compatibility with EdgesGeometry / previous ou
 4. **Weld pass is O(positionCount)**: every vertex is welded once, including unreferenced ones (pathological geometries with positionCount >> indexCount pay extra).
 5. **Thread safety**: the shared scratch arena makes the class not thread-safe (same caveat as the Stage 3 static arrays).
 
+## WASM Port
+
+`assembly/edges.ts` is an AssemblyScript port of the Stage 4 algorithm. `EdgeWorkerPool` runs it in module workers for `ColorableMergedView.mergeWithDeferredEdges`, and the main thread keeps the sources of 256 triangles or fewer.
+
+- The port must stay bit-identical to `src/FastEdgesGeometry.ts`, including the invariants above. A change to the algorithm changes both files
+- `__test__/computeEdgesWasm.spec.ts` compares the two outputs. `__test__/globalSetup.ts` compiles the port with the `release` target of `asconfig.json`, as the package build does
+- The table sizes use the fixed factor 2 of `src`
+- The measurements behind the pool size, the size gate, and the largest-first order are in the history of PR #379 (`benchmark/wasm/RESULTS.md` in commit `db0e5a2`)
+
 ## Legacy Public API
 
 `static taus()` / `static hybridtaus()` are retained for backward compatibility but are no longer used for edge identity. The Tausworthe-style bit-mixing (magic masks `0xfffffffe` / `0xfffffff8` / `0xfffffff0`, GPU Gems 3 Ch. 37) survives inline in the weld pass purely as a probe-start scrambler.
@@ -125,4 +134,4 @@ Measurement caveat learned: microbenchmarks running many implementation classes 
 If further optimization is needed (1M+ triangles or sub-50ms requirements):
 - WASM SIMD port of the sort-based pairing layout (Candidate C in the PR #371 history — sequential typed-array passes, designed for portability)
 - WebGPU Compute Shader; pays off only if the `webgpu/` render path can consume results without readback
-- Web Workers were evaluated and rejected (startup + copy overhead offsets gains); a SharedArrayBuffer pool would impose COOP/COEP on library users
+- Splitting one large geometry across workers; the largest geometry is the critical path of the pool (not prototyped)

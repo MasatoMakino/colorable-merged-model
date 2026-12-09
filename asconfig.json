@@ -1,0 +1,15 @@
+{
+  "targets": {
+    "release": {
+      "outFile": "dist/edgeWorker/edges.wasm",
+      "optimizeLevel": 3,
+      "shrinkLevel": 0,
+      "noAssert": true
+    }
+  },
+  "options": {
+    "runtime": "stub",
+    "enable": ["nontrapping-f2i"],
+    "disable": ["simd"]
+  }
+}

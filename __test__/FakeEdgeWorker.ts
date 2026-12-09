@@ -1,0 +1,75 @@
+import { inject, vi } from "vite-plus/test";
+import { EdgeWorkerHandler } from "../src/edgeWorker/EdgeWorkerHandler.js";
+import type { EdgeWorkerRequest } from "../src/edgeWorker/messages.js";
+
+/**
+ * Moves each transferred typed array of a message to a new buffer, as
+ * postMessage does. The structuredClone of jsdom would return arrays of
+ * another realm, which toStrictEqual tells apart.
+ */
+function transferMessage<T extends object>(message: T, transfer: Transferable[]): T {
+  const copy = { ...message } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(copy)) {
+    if (ArrayBuffer.isView(value) && transfer.includes(value.buffer as ArrayBuffer)) {
+      const buffer = value.buffer as ArrayBuffer & { transfer(): ArrayBuffer };
+      const TypedArray = value.constructor as new (buffer: ArrayBuffer) => ArrayBufferView;
+      copy[key] = new TypedArray(buffer.transfer());
+    }
+  }
+  return copy as T;
+}
+
+/**
+ * Runs the worker message loop in the test thread, because jsdom has no
+ * Worker. Messages move their transferred arrays and arrive in a later task,
+ * as between threads.
+ */
+export class FakeEdgeWorker {
+  static instances: FakeEdgeWorker[] = [];
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
+  terminated = false;
+  private readonly handler = new EdgeWorkerHandler((message, transfer) => {
+    const data = transferMessage(message, transfer);
+    setTimeout(() => {
+      if (!this.terminated) this.onmessage?.({ data } as MessageEvent);
+    });
+  });
+
+  constructor(readonly url: URL) {
+    FakeEdgeWorker.instances.push(this);
+    if (url.pathname.endsWith("/missing.js")) {
+      setTimeout(() => this.onerror?.({ message: "" } as ErrorEvent));
+    }
+  }
+
+  postMessage(message: EdgeWorkerRequest, transfer: Transferable[] = []): void {
+    const data = transferMessage(message, transfer);
+    setTimeout(() => {
+      if (!this.terminated) this.handler.handle(data);
+    });
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
+/**
+ * Installs FakeEdgeWorker and a fetch that serves the compiled module at any
+ * URL that ends with `/edges.wasm`, and 404 elsewhere. Returns the fetched URLs.
+ */
+export function installFakeEdgeWorker(): string[] {
+  FakeEdgeWorker.instances = [];
+  const fetched: string[] = [];
+  const wasm = inject("edgesWasm");
+  vi.stubGlobal("Worker", FakeEdgeWorker);
+  vi.stubGlobal("fetch", async (url: string) => {
+    fetched.push(url);
+    return url.endsWith("/edges.wasm")
+      ? new Response(wasm.slice())
+      : new Response(null, { status: 404 });
+  });
+  return fetched;
+}

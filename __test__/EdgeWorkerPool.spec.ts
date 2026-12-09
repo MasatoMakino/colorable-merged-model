@@ -1,0 +1,116 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { BoxGeometry, type BufferGeometry, SphereGeometry, TorusKnotGeometry } from "three";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { EdgeWorkerPool, FastEdgesGeometry } from "../src";
+import { FakeEdgeWorker, installFakeEdgeWorker } from "./FakeEdgeWorker.js";
+
+const arraysOf = (geometry: BufferGeometry) =>
+  [
+    geometry.getAttribute("position").array as Float32Array,
+    (geometry.getIndex()?.array ?? null) as Uint16Array | Uint32Array | null,
+  ] as const;
+
+const fastEdges = (geometry: BufferGeometry, thresholdAngle: number) =>
+  new FastEdgesGeometry(geometry, thresholdAngle).getAttribute("position").array as Float32Array;
+
+describe("EdgeWorkerPool", () => {
+  let fetched: string[];
+  beforeEach(() => {
+    fetched = installFakeEdgeWorker();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const createPool = (workerUrl = "/lib/edgeWorker.js", maxWorkers = 2) =>
+    new EdgeWorkerPool({ workerUrl, wasmUrl: "/lib/edges.wasm", maxWorkers });
+
+  it("every task of a batch larger than the pool resolves with the output of FastEdgesGeometry, so the pool can replace the main-thread generation", async () => {
+    const pool = createPool();
+    const geometries = [
+      new SphereGeometry(1, 64, 64),
+      new BoxGeometry(1, 1, 1, 4, 4, 4),
+      new TorusKnotGeometry(1, 0.3, 64, 16),
+      new SphereGeometry(2, 32, 16),
+      new BoxGeometry(2, 1, 1, 8, 2, 2),
+    ];
+
+    const results = await Promise.all(
+      geometries.map((geometry) => pool.generate(...arraysOf(geometry), 7)),
+    );
+    results.forEach((position, i) => {
+      expect(position).toStrictEqual(fastEdges(geometries[i], 7));
+    });
+    pool.terminate();
+  });
+
+  it("the pool runs no more workers than maxWorkers, because each worker keeps its WASM memory", async () => {
+    const pool = createPool("/lib/edgeWorker.js", 2);
+    const geometry = new BoxGeometry(1, 1, 1, 4, 4, 4);
+    await Promise.all(Array.from({ length: 5 }, () => pool.generate(...arraysOf(geometry))));
+    expect(FakeEdgeWorker.instances.length).toBe(2);
+    pool.terminate();
+  });
+
+  it("generate() leaves the arrays of the caller usable, because the caller owns the source geometry until the merge settles", async () => {
+    const pool = createPool();
+    const [position, index] = arraysOf(new BoxGeometry(1, 1, 1, 4, 4, 4));
+    const positionLength = position.length;
+    await pool.generate(position, index);
+    expect(position.length).toBe(positionLength);
+    expect(index?.length).toBeGreaterThan(0);
+    pool.terminate();
+  });
+
+  it("a relative wasmUrl resolves against the document, not against the worker script", async () => {
+    const pool = new EdgeWorkerPool({
+      workerUrl: "workers/edgeWorker.js",
+      wasmUrl: "lib/edges.wasm",
+    });
+    await pool.generate(...arraysOf(new BoxGeometry()));
+    expect(fetched).toStrictEqual([new URL("lib/edges.wasm", location.href).href]);
+    pool.terminate();
+  });
+
+  it.each([
+    ["a WASM module", { workerUrl: "/lib/edgeWorker.js", wasmUrl: "/lib/missing.wasm" }],
+    ["a worker script", { workerUrl: "/lib/missing.js", wasmUrl: "/lib/edges.wasm" }],
+  ])(
+    "%s that fails to load rejects every pending task and every later task, so a merge never waits for the pool",
+    async (_, urls) => {
+      const pool = new EdgeWorkerPool({ ...urls, maxWorkers: 1 });
+      const geometry = new BoxGeometry();
+      const pending = [pool.generate(...arraysOf(geometry)), pool.generate(...arraysOf(geometry))];
+
+      for (const task of pending) await expect(task).rejects.toThrow("EdgeWorkerPool");
+      await expect(pool.generate(...arraysOf(geometry))).rejects.toThrow("EdgeWorkerPool");
+      expect(FakeEdgeWorker.instances.every((worker) => worker.terminated)).toBe(true);
+    },
+  );
+
+  it("terminate() stops the workers and rejects the pending tasks and every later task", async () => {
+    const pool = createPool();
+    const geometry = new BoxGeometry();
+    await pool.generate(...arraysOf(geometry));
+    const pending = pool.generate(...arraysOf(geometry));
+
+    pool.terminate();
+    await expect(pending).rejects.toThrow("terminated");
+    await expect(pool.generate(...arraysOf(geometry))).rejects.toThrow("terminated");
+    expect(FakeEdgeWorker.instances.every((worker) => worker.terminated)).toBe(true);
+  });
+
+  it.each([0, 1.5, -1])("maxWorkers %s throws a RangeError", (maxWorkers) => {
+    expect(() => createPool("/lib/edgeWorker.js", maxWorkers)).toThrow(RangeError);
+  });
+
+  it("the worker files import only files of their own directory, because an application copies the directory and loads it without a bundler", () => {
+    const directory = "src/edgeWorker";
+    for (const file of readdirSync(directory)) {
+      const source = readFileSync(`${directory}/${file}`, "utf8");
+      for (const [, specifier] of source.matchAll(/from\s+"([^"]+)"/g)) {
+        expect(specifier, file).toMatch(/^\.\/[^/]+\.js$/);
+      }
+    }
+  });
+});

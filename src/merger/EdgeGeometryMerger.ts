@@ -1,4 +1,4 @@
-import { type BufferGeometry, EdgesGeometry } from "three";
+import { BufferGeometry, EdgesGeometry, Float32BufferAttribute } from "three";
 import {
   type ColorableMergedEdgeParam,
   FastEdgesGeometry,
@@ -9,6 +9,39 @@ import { GeometryMerger } from "./GeometryMerger.js";
 interface EdgeSource {
   geometry: BufferGeometry;
   uniformIndex: number;
+}
+
+interface PoolInput {
+  position: Float32Array;
+  index: Uint16Array | Uint32Array | null;
+}
+
+/**
+ * Up to this size, the per-message cost of a worker exceeds the generation
+ * on the main thread.
+ */
+const POOL_MIN_TRIANGLES = 256;
+
+/**
+ * Returns the arrays that the pool reads, or null when the geometry stays on
+ * the main thread: a small geometry, or an attribute layout whose values
+ * FastEdgesGeometry does not read from the plain array.
+ */
+function readPoolInput(geometry: BufferGeometry): PoolInput | null {
+  const positionAttr = geometry.getAttribute("position");
+  const indexAttr = geometry.getIndex();
+  const indexCount = indexAttr ? indexAttr.count : positionAttr.count;
+  if (indexCount / 3 <= POOL_MIN_TRIANGLES) return null;
+  const isInterleaved =
+    (positionAttr as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute ===
+    true;
+  if (isInterleaved || positionAttr.normalized) return null;
+  if (!(positionAttr.array instanceof Float32Array)) return null;
+  const index = indexAttr?.array ?? null;
+  if (index !== null && !(index instanceof Uint16Array || index instanceof Uint32Array)) {
+    return null;
+  }
+  return { position: positionAttr.array, index };
 }
 
 /**
@@ -52,6 +85,10 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    * sources, object3D stays detached, as with {@link merge}. When the
    * generation fails, the promise rejects, object3D stays detached, and the
    * merger settles.
+   *
+   * With `option.edgeWorkerPool`, the pool generates the edges of each source
+   * above 256 triangles, and the main thread generates the others. The merged
+   * geometry keeps the add() order. A rejection of the pool rejects the promise.
    */
   async mergeDeferred(): Promise<void> {
     this.assertMutable();
@@ -75,7 +112,11 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
       const edges = await Promise.all(
-        this.sources.map((source) => this.toMergeSource(source.geometry, source.uniformIndex)),
+        this.sources.map((source) =>
+          deferred
+            ? this.toDeferredMergeSource(source.geometry, source.uniformIndex)
+            : this.toMergeSource(source.geometry, source.uniformIndex),
+        ),
       );
       return this.applyMerge(edges);
     } catch (error) {
@@ -86,6 +127,21 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
       this.sources.length = 0;
       this.mergePending = false;
     }
+  }
+
+  private async toDeferredMergeSource(
+    geometry: BufferGeometry,
+    uniformIndex: number,
+  ): Promise<BufferGeometry> {
+    const pool = this.option.edgeWorkerPool;
+    const input = pool ? readPoolInput(geometry) : null;
+    if (pool === undefined || input === null) {
+      return this.toMergeSource(geometry, uniformIndex);
+    }
+    const position = await pool.generate(input.position, input.index, this.option.edgeDetail);
+    const edges = new BufferGeometry();
+    edges.setAttribute("position", new Float32BufferAttribute(position, 3));
+    return this.withModelIndex(edges, uniformIndex);
   }
 
   protected override async convert(geometry: BufferGeometry) {
