@@ -17,6 +17,7 @@ const setting = {
   geometries: 4,
   boxesPerAxis: 20,
   useEdgeWorkerPool: true,
+  computeBoundsInWorker: true,
   mergeWithDeferredEdges: () => void rebuild("deferred"),
   merge: () => void rebuild("merge"),
 };
@@ -109,6 +110,7 @@ const build = async (method: "deferred" | "merge") => {
       color: [1, 1, 1, 0.8],
       useFastEdgesGeometry: true,
       edgeWorkerPool: setting.useEdgeWorkerPool ? pool : undefined,
+      computeBoundsInWorker: setting.computeBoundsInWorker,
     },
   });
   const bodyColors = new TweenableColorMap("colors");
@@ -129,7 +131,7 @@ const build = async (method: "deferred" | "merge") => {
   }
 
   const lines = [
-    `${method === "deferred" ? "mergeWithDeferredEdges()" : "merge()"}, ${setting.useEdgeWorkerPool ? `EdgeWorkerPool (${pool.maxWorkers} workers)` : "main thread only"}`,
+    `${method === "deferred" ? "mergeWithDeferredEdges()" : "merge()"}, ${setting.useEdgeWorkerPool ? `EdgeWorkerPool (${pool.maxWorkers} workers), computeBoundsInWorker: ${setting.computeBoundsInWorker}` : "main thread only"}`,
     `${setting.geometries} geometries of ${triangles.toLocaleString()} triangles`,
   ];
   status.textContent = lines.join("\n");
@@ -170,6 +172,7 @@ const gui = new GUI();
 gui.add(setting, "geometries", 1, 6, 1);
 gui.add(setting, "boxesPerAxis", 10, 40, 1).name("boxes per axis in a geometry");
 gui.add(setting, "useEdgeWorkerPool");
+gui.add(setting, "computeBoundsInWorker");
 gui.add(setting, "mergeWithDeferredEdges").name("rebuild with mergeWithDeferredEdges()");
 gui.add(setting, "merge").name("rebuild with merge()");
 
