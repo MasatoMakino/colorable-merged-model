@@ -6,6 +6,7 @@ import {
   ColorableMergedView,
   TweenableColorMap,
 } from "../src/index.js";
+import { FrameMonitor, formatFrameStats } from "./FrameMonitor.js";
 import { generateScene } from "./GenerateScene.js";
 
 type Color = [number, number, number, number];
@@ -20,6 +21,11 @@ const setting = {
 const { scene } = generateScene();
 const status = document.createElement("pre");
 document.body.appendChild(status);
+// The rotation makes a blocked frame visible as a jump.
+const monitor = new FrameMonitor();
+monitor.onFrame = (intervalMs) => {
+  scene.rotation.y += intervalMs * 0.0002;
+};
 
 let current:
   | { view: ColorableMergedView; bodyColors: TweenableColorMap; edgeColors: TweenableColorMap }
@@ -74,6 +80,9 @@ const rebuild = async (method: "deferred" | "merge") => {
   building = true;
   try {
     await build(method);
+  } catch (error) {
+    status.textContent += `\nfailed: ${String(error)}`;
+    throw error;
   } finally {
     building = false;
   }
@@ -106,15 +115,22 @@ const build = async (method: "deferred" | "merge") => {
   if (method === "deferred") {
     // The body geometry is set when the call returns, so the view can be shown before the edges exist.
     const edgesMerged = view.mergeWithDeferredEdges();
-    lines.push(`body merged:${(performance.now() - start).toFixed(1)} ms`);
+    lines.push(`body merged in the call: ${(performance.now() - start).toFixed(1)} ms`);
     showView();
     status.textContent = lines.join("\n");
+    // The record starts after the synchronous body merge: it shows the frames while the edges are generated.
+    monitor.start();
     await edgesMerged;
+    lines.push(`edges merged: ${(performance.now() - start).toFixed(1)} ms`);
+    lines.push(`while the edges were generated: ${formatFrameStats(monitor.stop())}`);
   } else {
+    monitor.start();
     await view.merge();
+    const stats = monitor.stop();
     showView();
+    lines.push(`body and edges merged: ${(performance.now() - start).toFixed(1)} ms`);
+    lines.push(`during merge(): ${formatFrameStats(stats)}`);
   }
-  lines.push(`edges merged:${(performance.now() - start).toFixed(1)} ms`);
   status.textContent = lines.join("\n");
 };
 
