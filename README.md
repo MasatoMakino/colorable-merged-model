@@ -130,6 +130,8 @@ const view = new ColorableMergedView({
     color: [number, number, number, number]; // RGBA values (0-1)
     edgeDetail?: number; // Default: 7
     useFastEdgesGeometry?: boolean;
+    edgeWorkerPool?: EdgeWorkerPool; // Needs useFastEdgesGeometry: true
+    computeBoundsInWorker?: boolean; // Default: true
   };
 });
 ```
@@ -263,7 +265,49 @@ await edgesMerged;
 - If the edge generation fails, the promise rejects and the edge stays out of the view. `merge()` also removes the edge from the view when the generation fails.
 - The promise settles after both the body merge and the edge merge settle.
 - The edges are generated after the calling task ends. The body is not guaranteed to render before the edges.
+- The main thread generates the edges in slices of about 8 ms and yields between the slices, so that frames can render. A slice converts whole geometries: one large geometry blocks the main thread while its edges are generated. To generate the edges of large geometries in workers, see [Generating the Edges in Workers](#generating-the-edges-in-workers).
 - While the edges are pending, `view.edge.geometryMerger.add()`, `view.edge.geometryMerger.merge()`, `view.merge()`, and another `mergeWithDeferredEdges()` reject. `view.edge.geometryMerger.isMergePending` is `true` during this time.
+
+### Generating the Edges in Workers
+
+`mergeWithDeferredEdges()` can generate the edges of large geometries in workers that run a WebAssembly module. Create an `EdgeWorkerPool` with the URLs of the worker and the WebAssembly module, and pass it in `edgeOption`:
+
+```typescript
+import { ColorableMergedView, EdgeWorkerPool } from "@masatomakino/colorable-merged-model";
+
+const edgeWorkerPool = new EdgeWorkerPool({ workerUrl, wasmUrl });
+const view = new ColorableMergedView({
+  bodyOption: { color: [1, 1, 1, 0.2] },
+  edgeOption: { color: [1, 1, 1, 0.8], useFastEdgesGeometry: true, edgeWorkerPool },
+});
+
+// Add the geometries, then:
+const edgesMerged = view.mergeWithDeferredEdges();
+```
+
+The package ships the worker and the WebAssembly module in `dist/edgeWorker/`. Serve them in one of these ways:
+
+- With Vite, import their URLs by the package name. Vite bundles the worker and emits the WebAssembly module as a file:
+
+  ```typescript
+  import workerUrl from "@masatomakino/colorable-merged-model/edgeWorker/edgeWorker.js?worker&url";
+  import wasmUrl from "@masatomakino/colorable-merged-model/edgeWorker/edges.wasm?url&no-inline";
+  ```
+
+- With any other setup, copy the directory `node_modules/@masatomakino/colorable-merged-model/dist/edgeWorker/` to the public directory of your app, and pass the URLs of `edgeWorker.js` and `edges.wasm` in that directory. The worker imports other files of the directory, so copy all of them.
+
+A relative URL resolves against the document, also for `wasmUrl`.
+
+- The pool generates the same edges as `FastEdgesGeometry`, so it needs `useFastEdgesGeometry: true`. Without it, the `ColorableMergedEdge` constructor throws.
+- The pool generates the edges of a geometry above 256 triangles with a `Float32Array` position attribute that is not interleaved or normalized, and an index that is a `Uint16Array`, a `Uint32Array`, or absent. The main thread generates the edges of the other geometries.
+- `merge()` does not use the pool.
+- The pool runs at most `maxWorkers` workers. The default is `min(2, navigator.hardwareConcurrency - 1)`, and at least 1.
+- One pool can serve several views. Each worker keeps the largest memory that it has used. Call `edgeWorkerPool.terminate()` when no more edges are expected. After `terminate()`, the pool rejects every pending and later task.
+- When the worker or the WebAssembly module fails to load, the pool rejects every pending and later task, and `mergeWithDeferredEdges()` rejects.
+
+The workers also compute the bounds of the edges, so the first render of the edge does not compute them on the main thread. The edge geometry gets a `boundingBox` equal to that of `computeBoundingBox()`, and a `boundingSphere` with the center of `computeBoundingSphere()`. Three.js draws transparent objects in the order of this center. The radius encloses the spheres of the geometries, so with several geometries it can be larger than that of `computeBoundingSphere()`. To let three.js compute both on the first render, set `computeBoundsInWorker: false` in `edgeOption`.
+
+The first render still uploads the merged geometries to the GPU and computes the bounds of the body on the main thread.
 
 ### Custom Geometry ID Extraction
 

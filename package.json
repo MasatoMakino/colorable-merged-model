@@ -37,9 +37,9 @@
     "buildTS": "pnpm run build:wasm && tsc",
     "build:wasm": "asc assembly/edges.ts --target release",
     "start:dev": "pnpm run server & pnpm run watch:tsc",
-    "build": "pnpm run buildTS & pnpm run demo",
+    "build": "pnpm run buildTS && pnpm run demo",
     "demo": "demo-showcase build --distDir ./docs/demo",
-    "server": "demo-showcase dev --host 0.0.0.0 --port 3456",
+    "server": "pnpm run buildTS && demo-showcase dev --host 0.0.0.0 --port 3456",
     "watch:tsc": "tsc -W --incremental",
     "lint": "vp check"
   },
