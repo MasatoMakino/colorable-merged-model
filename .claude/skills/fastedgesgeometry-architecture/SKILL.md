@@ -80,12 +80,12 @@ Violating any of these breaks bit-compatibility with EdgesGeometry / previous ou
 
 ## WASM Port
 
-`assembly/edges.ts` is an AssemblyScript port of the Stage 4 algorithm. `EdgeWorkerPool` runs it in module workers for `ColorableMergedView.mergeWithDeferredEdges`, and the main thread keeps the sources of 256 triangles or fewer.
+`assembly/edges.ts` is an AssemblyScript port of the Stage 4 algorithm. `EdgeWorkerPool` runs it in module workers for `ColorableMergedView.mergeWithDeferredEdges`. The main thread keeps the sources of 256 triangles or fewer, and the sources whose position or index layout `readPoolInput()` in `src/merger/EdgeGeometryMerger.ts` does not accept.
 
 - The port must stay bit-identical to `src/FastEdgesGeometry.ts`, including the invariants above. A change to the algorithm changes both files
 - `__test__/computeEdgesWasm.spec.ts` compares the two outputs. `__test__/globalSetup.ts` compiles the port with the `release` target of `asconfig.json`, as the package build does
-- The table sizes use the fixed factor 2 of `src`
-- The measurements behind the pool size, the size gate, and the largest-first order are in the history of PR #379 (`benchmark/wasm/RESULTS.md` in commit `db0e5a2`)
+- The hash tables use the next power of two of twice the inserts, as `src` does
+- Chrome measurements of the design: two workers generated about 1.6x faster than the main-thread JavaScript, an unbounded number of workers was slower than the main thread, and the main thread stayed faster for sources up to about 256 triangles
 
 ## Legacy Public API
 

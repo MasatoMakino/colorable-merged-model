@@ -105,7 +105,9 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    * merger settles.
    *
    * With `option.edgeWorkerPool`, the pool generates the edges of each source
-   * above 256 triangles, and the main thread generates the others. The merged
+   * above 256 triangles whose position is a Float32Array that is not
+   * interleaved or normalized, and whose index is a Uint16Array, a
+   * Uint32Array, or absent. The main thread generates the others. The merged
    * geometry keeps the add() order. A rejection of the pool rejects the promise.
    * With or without a pool, the main thread yields about every 8 ms while it
    * generates, so that frames can render.
@@ -151,11 +153,6 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
     }
   }
 
-  /**
-   * Submits the large sources to the pool first. The main thread converts the
-   * others in later tasks, after the pool has posted its tasks to the workers,
-   * and yields between slices so that frames can render.
-   */
   private computesBounds(): boolean {
     return this.option.edgeWorkerPool !== undefined && this.option.computeBoundsInWorker !== false;
   }
@@ -184,6 +181,11 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
     this.object3D.geometry.boundingSphere = new Sphere(center, radius);
   }
 
+  /**
+   * Submits the large sources to the pool first. The main thread converts the
+   * others in later tasks, after the pool has posted its tasks to the workers,
+   * and yields between slices so that frames can render.
+   */
   private generateDeferred(): Promise<BufferGeometry[]> {
     const pool = this.option.edgeWorkerPool;
     const mainThreadSources: MainThreadSource[] = [];
