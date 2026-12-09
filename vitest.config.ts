@@ -10,6 +10,7 @@ export default defineConfig({
       },
     },
     include: ["__test__/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
+    globalSetup: ["__test__/globalSetup.ts"],
     coverage: {
       provider: "istanbul",
       reporter: ["text", "lcov"],
