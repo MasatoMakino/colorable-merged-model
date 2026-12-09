@@ -32,6 +32,11 @@ export interface EdgeWorkerDoneMessage {
   bounds: EdgeBounds | null;
 }
 
+/** The module loaded. The run time of a task counts from this message or from the post of the task, whichever is later. */
+export interface EdgeWorkerReadyMessage {
+  type: "ready";
+}
+
 /** The module failed to load, so no task of this worker can run. */
 export interface EdgeWorkerInitErrorMessage {
   type: "initError";
@@ -45,6 +50,7 @@ export interface EdgeWorkerTaskErrorMessage {
 }
 
 export type EdgeWorkerResponse =
+  | EdgeWorkerReadyMessage
   | EdgeWorkerDoneMessage
   | EdgeWorkerInitErrorMessage
   | EdgeWorkerTaskErrorMessage;

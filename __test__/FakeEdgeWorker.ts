@@ -27,6 +27,11 @@ function transferMessage<T extends object>(message: T, transfer: Transferable[])
  */
 export class FakeEdgeWorker {
   static instances: FakeEdgeWorker[] = [];
+  /** The first worker never answers a task, as a WASM call that does not return. */
+  static stallFirstWorker = false;
+  tasksReceived = 0;
+  /** Drops every later task, as a WASM call that does not return. */
+  stalls: boolean;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
   onmessageerror: (() => void) | null = null;
@@ -42,6 +47,7 @@ export class FakeEdgeWorker {
     if (url.pathname.endsWith("/cross-origin.js")) {
       throw new DOMException("the worker script is cross-origin", "SecurityError");
     }
+    this.stalls = FakeEdgeWorker.stallFirstWorker && FakeEdgeWorker.instances.length === 0;
     FakeEdgeWorker.instances.push(this);
     if (url.pathname.endsWith("/missing.js")) {
       setTimeout(() => this.onerror?.({ message: "" } as ErrorEvent));
@@ -51,7 +57,12 @@ export class FakeEdgeWorker {
   postMessage(message: EdgeWorkerRequest, transfer: Transferable[] = []): void {
     const data = transferMessage(message, transfer);
     setTimeout(() => {
-      if (!this.terminated) this.handler.handle(data);
+      if (this.terminated) return;
+      if (data.type === "task") {
+        this.tasksReceived++;
+        if (this.stalls) return;
+      }
+      this.handler.handle(data);
     });
   }
 
@@ -60,17 +71,23 @@ export class FakeEdgeWorker {
   }
 }
 
+/** The delay of a fetch of a URL under a `/slow/` directory. */
+export const SLOW_FETCH_MS = 100;
+
 /**
  * Installs FakeEdgeWorker and a fetch that serves the compiled module at any
- * URL that ends with `/edges.wasm`, and 404 elsewhere. Returns the fetched URLs.
+ * URL that ends with `/edges.wasm`, and 404 elsewhere. A URL under a `/slow/`
+ * directory answers after {@link SLOW_FETCH_MS}. Returns the fetched URLs.
  */
 export function installFakeEdgeWorker(): string[] {
   FakeEdgeWorker.instances = [];
+  FakeEdgeWorker.stallFirstWorker = false;
   const fetched: string[] = [];
   const wasm: EdgesWasmBinary = inject("edgesWasm");
   vi.stubGlobal("Worker", FakeEdgeWorker);
   vi.stubGlobal("fetch", async (url: string) => {
     fetched.push(url);
+    if (url.includes("/slow/")) await new Promise((resolve) => setTimeout(resolve, SLOW_FETCH_MS));
     return url.endsWith("/edges.wasm")
       ? new Response(wasm.slice())
       : new Response(null, { status: 404 });

@@ -9,7 +9,7 @@ import {
 } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EdgeWorkerPool, FastEdgesGeometry } from "../src";
-import { FakeEdgeWorker, installFakeEdgeWorker } from "./FakeEdgeWorker.js";
+import { FakeEdgeWorker, installFakeEdgeWorker, SLOW_FETCH_MS } from "./FakeEdgeWorker.js";
 
 const arraysOf = (geometry: BufferGeometry) =>
   [
@@ -43,7 +43,7 @@ describe("EdgeWorkerPool", () => {
     ];
 
     const results = await Promise.all(
-      geometries.map((geometry) => pool.generate(...arraysOf(geometry), 7)),
+      geometries.map((geometry) => pool.generate(...arraysOf(geometry), { thresholdAngle: 7 })),
     );
     results.forEach((result, i) => {
       expect(result.position).toStrictEqual(fastEdges(geometries[i], 7));
@@ -54,7 +54,10 @@ describe("EdgeWorkerPool", () => {
   it("with computeBounds, the bounds equal those that three.js computes for the same edges, so the first render can skip computing them", async () => {
     const pool = createPool();
     const geometry = new TorusKnotGeometry(1, 0.3, 64, 16).translate(5, -2, 1);
-    const result = await pool.generate(...arraysOf(geometry), 7, 6, true);
+    const result = await pool.generate(...arraysOf(geometry), {
+      thresholdAngle: 7,
+      computeBounds: true,
+    });
     const expected = new BufferGeometry();
     expected.setAttribute("position", new Float32BufferAttribute(fastEdges(geometry, 7), 3));
     expected.computeBoundingBox();
@@ -66,7 +69,9 @@ describe("EdgeWorkerPool", () => {
 
   it("without computeBounds, the result has no bounds, so three.js computes them when it needs them", async () => {
     const pool = createPool();
-    const result = await pool.generate(...arraysOf(new TorusKnotGeometry(1, 0.3, 64, 16)), 7);
+    const result = await pool.generate(...arraysOf(new TorusKnotGeometry(1, 0.3, 64, 16)), {
+      thresholdAngle: 7,
+    });
     expect(result.boundingBox).toBeNull();
     expect(result.boundingSphere).toBeNull();
     pool.terminate();
@@ -132,6 +137,110 @@ describe("EdgeWorkerPool", () => {
     pool.terminate();
   });
 
+  it("an abort removes a task that waits for a worker from the pool, so a failed merge does not hold the workers that other merges share", async () => {
+    const pool = createPool("/lib/edgeWorker.js", 1);
+    const abort = new AbortController();
+    const running = pool.generate(...arraysOf(new BoxGeometry(1, 1, 1, 4, 4, 4)));
+    const waiting = pool.generate(...arraysOf(new BoxGeometry()), { signal: abort.signal });
+    // The dispatch microtask has posted the first task, so the second one waits for the worker.
+    await Promise.resolve();
+
+    abort.abort(new Error("the merge failed"));
+    await expect(waiting).rejects.toThrow("the merge failed");
+    await running;
+    await pool.generate(...arraysOf(new BoxGeometry()));
+    expect(FakeEdgeWorker.instances[0].tasksReceived).toBe(2);
+    pool.terminate();
+  });
+
+  it("an abort rejects a running task at once, also when its worker never answers, so a caller without taskTimeoutMs can stop waiting", async () => {
+    FakeEdgeWorker.stallFirstWorker = true;
+    const pool = createPool("/lib/edgeWorker.js", 1);
+    const abort = new AbortController();
+    const aborted = pool.generate(...arraysOf(new BoxGeometry()), { signal: abort.signal });
+    await Promise.resolve();
+
+    abort.abort(new Error("stop"));
+    await expect(aborted).rejects.toThrow("stop");
+    pool.terminate();
+  });
+
+  it("an abort of a running task leaves its worker in the pool, so the next task needs no restart, because a restart loads the WASM module again", async () => {
+    const pool = createPool("/lib/edgeWorker.js", 1);
+    const abort = new AbortController();
+    const aborted = pool.generate(...arraysOf(new SphereGeometry(1, 64, 64)), {
+      signal: abort.signal,
+    });
+    await Promise.resolve();
+
+    abort.abort(new Error("the merge failed"));
+    await expect(aborted).rejects.toThrow("the merge failed");
+    const next = await pool.generate(...arraysOf(new BoxGeometry()));
+    expect(next.position.length).toBeGreaterThan(0);
+    expect(FakeEdgeWorker.instances).toHaveLength(1);
+    pool.terminate();
+  });
+
+  const createTimeoutPool = () =>
+    new EdgeWorkerPool({
+      workerUrl: "/lib/edgeWorker.js",
+      wasmUrl: "/lib/edges.wasm",
+      maxWorkers: 1,
+      taskTimeoutMs: 50,
+    });
+
+  it("with taskTimeoutMs, a task that runs longer rejects, and the pool stops its worker and starts another for the tasks that wait", async () => {
+    FakeEdgeWorker.stallFirstWorker = true;
+    const pool = createTimeoutPool();
+    const stalled = pool.generate(...arraysOf(new SphereGeometry(1, 64, 64)));
+    const waiting = pool.generate(...arraysOf(new BoxGeometry()));
+
+    await expect(stalled).rejects.toThrow("longer than 50 ms");
+    expect((await waiting).position.length).toBeGreaterThan(0);
+    expect(FakeEdgeWorker.instances.map((worker) => worker.terminated)).toStrictEqual([
+      true,
+      false,
+    ]);
+    pool.terminate();
+  });
+
+  it("with taskTimeoutMs, a task on a worker that has served tasks also times out, so a stuck call on a reused worker does not hold the pool", async () => {
+    const pool = createTimeoutPool();
+    await pool.generate(...arraysOf(new BoxGeometry()));
+    FakeEdgeWorker.instances[0].stalls = true;
+
+    await expect(pool.generate(...arraysOf(new BoxGeometry()))).rejects.toThrow(
+      "longer than 50 ms",
+    );
+    expect((await pool.generate(...arraysOf(new BoxGeometry()))).position.length).toBeGreaterThan(
+      0,
+    );
+    expect(FakeEdgeWorker.instances[0].terminated).toBe(true);
+    pool.terminate();
+  });
+
+  it("with taskTimeoutMs, the time limit applies to each task alone, so a worker that ends a task in time keeps serving", async () => {
+    const pool = createTimeoutPool();
+    await pool.generate(...arraysOf(new BoxGeometry()));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    await pool.generate(...arraysOf(new BoxGeometry()));
+    expect(FakeEdgeWorker.instances.map((worker) => worker.terminated)).toStrictEqual([false]);
+    pool.terminate();
+  });
+
+  it("the timeout counts from when the WASM module is ready, so a slow download does not reject the first tasks", async () => {
+    const pool = new EdgeWorkerPool({
+      workerUrl: "/lib/edgeWorker.js",
+      wasmUrl: "/slow/edges.wasm",
+      maxWorkers: 1,
+      taskTimeoutMs: SLOW_FETCH_MS / 2,
+    });
+    const result = await pool.generate(...arraysOf(new BoxGeometry()));
+    expect(result.position.length).toBeGreaterThan(0);
+    pool.terminate();
+  });
+
   it("terminate() stops the workers and rejects the pending tasks and every later task", async () => {
     const pool = createPool();
     const geometry = new BoxGeometry();
@@ -146,6 +255,18 @@ describe("EdgeWorkerPool", () => {
 
   it.each([0, 1.5, -1])("maxWorkers %s throws a RangeError", (maxWorkers) => {
     expect(() => createPool("/lib/edgeWorker.js", maxWorkers)).toThrow(RangeError);
+  });
+
+  // setTimeout fires at once for a delay above 2 ** 31 - 1.
+  it.each([0, -1, Number.NaN, 2 ** 31])("taskTimeoutMs %s throws a RangeError", (taskTimeoutMs) => {
+    expect(
+      () =>
+        new EdgeWorkerPool({
+          workerUrl: "/lib/edgeWorker.js",
+          wasmUrl: "/lib/edges.wasm",
+          taskTimeoutMs,
+        }),
+    ).toThrow(RangeError);
   });
 
   it("the worker files import only files of their own directory, because an application copies the directory and loads it without a bundler", () => {

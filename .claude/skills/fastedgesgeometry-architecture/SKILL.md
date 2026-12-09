@@ -86,6 +86,8 @@ Violating any of these breaks bit-compatibility with EdgesGeometry / previous ou
 - `__test__/computeEdgesWasm.spec.ts` compares the two outputs. `__test__/globalSetup.ts` compiles the port with the `release` target of `asconfig.json`, as the package build does
 - The hash tables use the next power of two of twice the inserts, as `src` does
 - Chrome measurements of the design: two workers generated about 1.6x faster than the main-thread JavaScript, an unbounded number of workers was slower than the main thread, and the main thread stayed faster for sources up to about 256 triangles
+- Failures of the pool: a load failure of the worker or the module fails the whole pool. A task error rejects only its task. With `taskTimeoutMs`, a task that runs too long rejects, and the pool stops its worker. The pool starts a new worker when a task needs one. The time counts from the post of the task or from the `ready` message of the worker, whichever is later, so a download slower than the timeout does not start a loop of replacements
+- A failed deferred edge generation aborts its `AbortController`, so its waiting tasks leave the shared pool. After a task error, a timeout, or a failed post, the pool posts the next task in a macrotask, so the abort runs first
 
 ## Legacy Public API
 

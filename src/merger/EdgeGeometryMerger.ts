@@ -109,6 +109,8 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    * interleaved or normalized, and whose index is a Uint16Array, a
    * Uint32Array, or absent. The main thread generates the others. The merged
    * geometry keeps the add() order. A rejection of the pool rejects the promise.
+   * When the promise rejects, the tasks of this merge that wait for a worker
+   * leave the pool, so they do not delay the other users of the pool.
    * With or without a pool, the main thread yields about every 8 ms while it
    * generates, so that frames can render.
    */
@@ -188,31 +190,29 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    */
   private generateDeferred(): Promise<BufferGeometry[]> {
     const pool = this.option.edgeWorkerPool;
+    // Reads every source before the first task enters the pool, so a source that throws leaves no task behind.
+    const inputs = this.sources.map((source) => (pool ? readPoolInput(source.geometry) : null));
+    const abort = new AbortController();
     const mainThreadSources: MainThreadSource[] = [];
     const all = Promise.all(
-      this.sources.map((source) => {
-        const input = pool ? readPoolInput(source.geometry) : null;
+      this.sources.map((source, i) => {
+        const input = inputs[i];
         if (pool !== undefined && input !== null) {
-          return this.generateInPool(pool, input, source.uniformIndex);
+          return this.generateInPool(pool, input, source.uniformIndex, abort.signal);
         }
         return new Promise<BufferGeometry>((resolve, reject) => {
           mainThreadSources.push({ source, resolve, reject });
         });
       }),
     );
-    let failed = false;
-    // Stops the conversion after a rejection; the caller still receives the rejection through `all`.
-    all.catch(() => {
-      failed = true;
-    });
-    void this.convertInSlices(mainThreadSources, () => failed);
+    // After a rejection, the waiting tasks of this merge leave the shared pool and the conversion stops.
+    // The caller still receives the rejection through `all`.
+    all.catch(() => abort.abort());
+    void this.convertInSlices(mainThreadSources, abort.signal);
     return all;
   }
 
-  private async convertInSlices(
-    entries: MainThreadSource[],
-    isFailed: () => boolean,
-  ): Promise<void> {
+  private async convertInSlices(entries: MainThreadSource[], signal: AbortSignal): Promise<void> {
     const channel = new MessageChannel();
     // A message task, unlike a nested setTimeout, is not clamped to 4 ms.
     const nextTask = () =>
@@ -224,7 +224,7 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
       await nextTask();
       let sliceStart = performance.now();
       for (const [i, entry] of entries.entries()) {
-        if (isFailed()) return;
+        if (signal.aborted) return;
         try {
           const edges = await this.toMergeSource(entry.source.geometry, entry.source.uniformIndex);
           if (this.computesBounds() && readGeometryCount(edges) > 0) {
@@ -250,14 +250,13 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
     pool: EdgeWorkerPool,
     input: PoolInput,
     uniformIndex: number,
+    signal: AbortSignal,
   ): Promise<BufferGeometry> {
-    const result = await pool.generate(
-      input.position,
-      input.index,
-      this.option.edgeDetail,
-      undefined,
-      this.computesBounds(),
-    );
+    const result = await pool.generate(input.position, input.index, {
+      thresholdAngle: this.option.edgeDetail,
+      computeBounds: this.computesBounds(),
+      signal,
+    });
     const edges = new BufferGeometry();
     edges.setAttribute("position", new Float32BufferAttribute(result.position, 3));
     edges.boundingBox = result.boundingBox;

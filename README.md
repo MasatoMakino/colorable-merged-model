@@ -285,16 +285,12 @@ const view = new ColorableMergedView({
 const edgesMerged = view.mergeWithDeferredEdges();
 ```
 
-The package ships the worker and the WebAssembly module in `dist/edgeWorker/`. Serve them in one of these ways:
+The package exports the worker as `@masatomakino/colorable-merged-model/edgeWorker/edgeWorker.js` and the WebAssembly module as `@masatomakino/colorable-merged-model/edgeWorker/edges.wasm`. Import their URLs in the way that your bundler gives, and pass them as `workerUrl` and `wasmUrl`. For example, with Vite:
 
-- With Vite, import their URLs by the package name. Vite bundles the worker and emits the WebAssembly module as a file:
-
-  ```typescript
-  import workerUrl from "@masatomakino/colorable-merged-model/edgeWorker/edgeWorker.js?worker&url";
-  import wasmUrl from "@masatomakino/colorable-merged-model/edgeWorker/edges.wasm?url&no-inline";
-  ```
-
-- With any other setup, copy the directory `node_modules/@masatomakino/colorable-merged-model/dist/edgeWorker/` to the public directory of your app, and pass the URLs of `edgeWorker.js` and `edges.wasm` in that directory. The worker imports other files of the directory, so copy all of them.
+```typescript
+import workerUrl from "@masatomakino/colorable-merged-model/edgeWorker/edgeWorker.js?worker&url";
+import wasmUrl from "@masatomakino/colorable-merged-model/edgeWorker/edges.wasm?url&no-inline";
+```
 
 A relative URL resolves against the document, also for `wasmUrl`.
 
@@ -304,6 +300,8 @@ A relative URL resolves against the document, also for `wasmUrl`.
 - The pool runs at most `maxWorkers` workers. The default is `min(2, navigator.hardwareConcurrency - 1)`, and at least 1.
 - One pool can serve several views. Each worker keeps the largest memory that it has used. Call `edgeWorkerPool.terminate()` when no more edges are expected. After `terminate()`, the pool rejects every pending and later task.
 - When the worker or the WebAssembly module fails to load, the pool rejects every pending and later task, and `mergeWithDeferredEdges()` rejects.
+- When the edge generation of `mergeWithDeferredEdges()` fails, its tasks that wait for a worker leave the pool. A task that a worker already runs continues until it ends, and the pool discards its result.
+- To stop a task that runs too long, set `taskTimeoutMs` in the options of `EdgeWorkerPool`. The time of a task counts from when the pool posts it or from when the worker has loaded the WebAssembly module, whichever is later. A task that runs longer rejects, and the pool stops its worker. The pool starts a new worker when a task needs one. Without `taskTimeoutMs`, a task can run for any time.
 
 The workers also compute the bounds of the edges, so the first render of the edge does not compute them on the main thread. The edge geometry gets a `boundingBox` equal to that of `computeBoundingBox()`, and a `boundingSphere` with the center of `computeBoundingSphere()`. Three.js draws transparent objects in the order of this center. The radius encloses the spheres of the geometries, so with several geometries it can be larger than that of `computeBoundingSphere()`. To let three.js compute both on the first render, set `computeBoundsInWorker: false` in `edgeOption`.
 
