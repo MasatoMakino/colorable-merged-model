@@ -40,7 +40,7 @@ const clusterCache = new Map<number, BufferGeometry>();
 const createCluster = (n: number): BufferGeometry => {
   const cached = clusterCache.get(n);
   if (cached) return cached;
-  const spacing = 3 / n;
+  const spacing = 2 / n;
   const boxes: BufferGeometry[] = [];
   for (let x = 0; x < n; x++) {
     for (let y = 0; y < n; y++) {
@@ -120,7 +120,7 @@ const build = async (method: "deferred" | "merge") => {
     const geometry = cluster
       .clone()
       .rotateZ(angle)
-      .translate(Math.cos(angle) * 3.5, Math.sin(angle) * 3.5, 0);
+      .translate(Math.cos(angle) * 2.2, Math.sin(angle) * 2.2, 0);
     const color = clusterColors[i % clusterColors.length];
     bodyColors.add([color[0], color[1], color[2], 0.15], i);
     edgeColors.add(color, i);
