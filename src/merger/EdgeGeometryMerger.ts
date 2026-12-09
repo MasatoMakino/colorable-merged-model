@@ -12,6 +12,15 @@ interface EdgeSource {
   uniformIndex: number;
 }
 
+interface MainThreadSource {
+  source: EdgeSource;
+  resolve: (edges: BufferGeometry) => void;
+  reject: (error: unknown) => void;
+}
+
+/** Leaves the rest of a 60 Hz frame to rendering. */
+const MAIN_THREAD_SLICE_MS = 8;
+
 interface PoolInput {
   position: Float32Array;
   index: Uint16Array | Uint32Array | null;
@@ -90,6 +99,8 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    * With `option.edgeWorkerPool`, the pool generates the edges of each source
    * above 256 triangles, and the main thread generates the others. The merged
    * geometry keeps the add() order. A rejection of the pool rejects the promise.
+   * With or without a pool, the main thread yields about every 8 ms while it
+   * generates, so that frames can render.
    */
   async mergeDeferred(): Promise<void> {
     this.assertMutable();
@@ -112,11 +123,11 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
         // The edges never appear within the calling task, as with a generation in a worker.
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      const edges = await Promise.all(
-        deferred
-          ? this.toDeferredMergeSources()
-          : this.sources.map((source) => this.toMergeSource(source.geometry, source.uniformIndex)),
-      );
+      const edges = deferred
+        ? await this.generateDeferred()
+        : await Promise.all(
+            this.sources.map((source) => this.toMergeSource(source.geometry, source.uniformIndex)),
+          );
       return this.applyMerge(edges);
     } catch (error) {
       this.object3D.parent?.remove(this.object3D);
@@ -130,18 +141,62 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
 
   /**
    * Submits the large sources to the pool first. The main thread converts the
-   * others in a later task, after the pool has posted its tasks to the workers.
+   * others in later tasks, after the pool has posted its tasks to the workers,
+   * and yields between slices so that frames can render.
    */
-  private toDeferredMergeSources(): Promise<BufferGeometry>[] {
+  private generateDeferred(): Promise<BufferGeometry[]> {
     const pool = this.option.edgeWorkerPool;
-    const afterDispatch = new Promise((resolve) => setTimeout(resolve, 0));
-    return this.sources.map((source) => {
-      const input = pool ? readPoolInput(source.geometry) : null;
-      if (pool !== undefined && input !== null) {
-        return this.generateInPool(pool, input, source.uniformIndex);
-      }
-      return afterDispatch.then(() => this.toMergeSource(source.geometry, source.uniformIndex));
+    const mainThreadSources: MainThreadSource[] = [];
+    const all = Promise.all(
+      this.sources.map((source) => {
+        const input = pool ? readPoolInput(source.geometry) : null;
+        if (pool !== undefined && input !== null) {
+          return this.generateInPool(pool, input, source.uniformIndex);
+        }
+        return new Promise<BufferGeometry>((resolve, reject) => {
+          mainThreadSources.push({ source, resolve, reject });
+        });
+      }),
+    );
+    let failed = false;
+    // Stops the conversion after a rejection; the caller still receives the rejection through `all`.
+    all.catch(() => {
+      failed = true;
     });
+    void this.convertInSlices(mainThreadSources, () => failed);
+    return all;
+  }
+
+  private async convertInSlices(
+    entries: MainThreadSource[],
+    isFailed: () => boolean,
+  ): Promise<void> {
+    const channel = new MessageChannel();
+    // A message task, unlike a nested setTimeout, is not clamped to 4 ms.
+    const nextTask = () =>
+      new Promise<void>((resolve) => {
+        channel.port1.onmessage = () => resolve();
+        channel.port2.postMessage(null);
+      });
+    try {
+      await nextTask();
+      let sliceStart = performance.now();
+      for (const [i, entry] of entries.entries()) {
+        if (isFailed()) return;
+        try {
+          entry.resolve(await this.toMergeSource(entry.source.geometry, entry.source.uniformIndex));
+        } catch (error) {
+          for (const rest of entries.slice(i)) rest.reject(error);
+          return;
+        }
+        if (performance.now() - sliceStart >= MAIN_THREAD_SLICE_MS) {
+          await nextTask();
+          sliceStart = performance.now();
+        }
+      }
+    } finally {
+      channel.port1.close();
+    }
   }
 
   private async generateInPool(
