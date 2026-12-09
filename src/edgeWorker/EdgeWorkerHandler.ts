@@ -39,9 +39,11 @@ export class EdgeWorkerHandler {
   handle(message: EdgeWorkerRequest): void {
     if (message.type === "init") {
       this.wasm = loadEdgesWasm(message.wasmUrl);
-      this.wasm.catch((error: unknown) => {
-        this.post({ type: "initError", message: errorMessage(error) }, []);
-      });
+      // Registered before run() awaits the module, so "ready" precedes the answer of any task.
+      this.wasm.then(
+        () => this.post({ type: "ready" }, []),
+        (error: unknown) => this.post({ type: "initError", message: errorMessage(error) }, []),
+      );
       return;
     }
     void this.run(message);

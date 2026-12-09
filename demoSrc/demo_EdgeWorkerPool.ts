@@ -52,7 +52,7 @@ const run = async () => {
   }
 
   const start = performance.now();
-  const fromPool = await pool.generate(position, index, thresholdAngle, 6, true);
+  const fromPool = await pool.generate(position, index, { thresholdAngle, computeBounds: true });
   log(
     `EdgeWorkerPool.generate(): ${(performance.now() - start).toFixed(1)} ms, ${fromPool.position.length / 6} segments`,
   );

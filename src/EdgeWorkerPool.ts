@@ -6,6 +6,9 @@ import type {
   EdgeWorkerTaskMessage,
 } from "./edgeWorker/messages.js";
 
+/** The upper bound of a setTimeout delay. A larger delay fires at once. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
 export interface EdgeWorkerPoolOptions {
   /** URL of `edgeWorker.js`, loaded as a module worker. A relative URL resolves against the document. */
   workerUrl: string | URL;
@@ -13,6 +16,28 @@ export interface EdgeWorkerPoolOptions {
   wasmUrl: string | URL;
   /** Upper bound of live workers. Defaults to `min(2, hardwareConcurrency - 1)`, and at least 1. */
   maxWorkers?: number;
+  /**
+   * The longest time in milliseconds that a worker can run one task. The time
+   * counts from when the worker has both the task and a loaded WASM module.
+   * A task that runs longer rejects, and a new worker replaces its worker.
+   * Without this option, a task can run for any time.
+   */
+  taskTimeoutMs?: number;
+}
+
+export interface EdgeWorkerTaskOptions {
+  /** The thresholdAngle of FastEdgesGeometry, in degrees. Defaults to 1. */
+  thresholdAngle?: number;
+  /** The precisionPoints of FastEdgesGeometry. Defaults to 6. */
+  precisionPoints?: number;
+  /** Also compute the bounds of the edges. Defaults to false. */
+  computeBounds?: boolean;
+  /**
+   * Rejects the task with the reason of the signal when the signal aborts. A
+   * task that waits for a worker leaves the pool. A task that runs keeps its
+   * worker until the worker ends it, and the pool discards the result.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -35,7 +60,7 @@ interface EdgeTask {
   precision: number;
   computeBounds: boolean;
   resolve: (result: EdgeWorkerResult) => void;
-  reject: (error: Error) => void;
+  reject: (reason: unknown) => void;
 }
 
 function toResult(position: Float32Array, bounds: EdgeBounds | null): EdgeWorkerResult {
@@ -49,7 +74,10 @@ function toResult(position: Float32Array, bounds: EdgeBounds | null): EdgeWorker
 
 interface PoolWorker {
   worker: Worker;
+  /** The task that the worker runs. It stays set after an abort, until the worker answers. */
   running: EdgeTask | null;
+  ready: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
 function defaultMaxWorkers(): number {
@@ -68,10 +96,11 @@ function defaultMaxWorkers(): number {
  * When a worker or the WASM module fails to load, a worker fails while it
  * runs, or a worker sends a message that the pool cannot match, the pool
  * rejects every pending task, terminates its workers, and rejects every later
- * task.
+ * task. A task that runs longer than `taskTimeoutMs` rejects only itself.
  */
 export class EdgeWorkerPool {
   readonly maxWorkers: number;
+  readonly taskTimeoutMs: number | undefined;
   private readonly workerUrl: URL;
   private readonly wasmUrl: string;
   private readonly workers: PoolWorker[] = [];
@@ -82,7 +111,8 @@ export class EdgeWorkerPool {
   private failure: Error | null = null;
 
   /**
-   * @throws RangeError if `maxWorkers` is not a positive integer.
+   * @throws RangeError if `maxWorkers` is not a positive integer, or if
+   * `taskTimeoutMs` is not a positive number up to 2147483647.
    * @throws TypeError if a URL is relative and the global scope has no `location`.
    */
   constructor(options: EdgeWorkerPoolOptions) {
@@ -93,6 +123,15 @@ export class EdgeWorkerPool {
     if (!Number.isInteger(this.maxWorkers) || this.maxWorkers < 1) {
       throw new RangeError(
         `EdgeWorkerPool: maxWorkers must be a positive integer, but got ${this.maxWorkers}`,
+      );
+    }
+    this.taskTimeoutMs = options.taskTimeoutMs;
+    if (
+      this.taskTimeoutMs !== undefined &&
+      !(this.taskTimeoutMs > 0 && this.taskTimeoutMs <= MAX_TIMEOUT_MS)
+    ) {
+      throw new RangeError(
+        `EdgeWorkerPool: taskTimeoutMs must be a positive number up to ${MAX_TIMEOUT_MS}, but got ${this.taskTimeoutMs}`,
       );
     }
   }
@@ -112,13 +151,18 @@ export class EdgeWorkerPool {
   generate(
     position: Float32Array,
     index: Uint16Array | Uint32Array | null,
-    thresholdAngle = 1,
-    precisionPoints = 6,
-    computeBounds = false,
+    options: EdgeWorkerTaskOptions = {},
   ): Promise<EdgeWorkerResult> {
     if (this.failure !== null) return Promise.reject(this.failure);
+    const { thresholdAngle = 1, precisionPoints = 6, computeBounds = false, signal } = options;
+    if (signal?.aborted) return Promise.reject(signal.reason);
     return new Promise((resolve, reject) => {
-      this.queue.push({
+      const onAbort = () => {
+        const queued = this.queue.indexOf(task);
+        if (queued >= 0) this.queue.splice(queued, 1);
+        task.reject(signal?.reason);
+      };
+      const task: EdgeTask = {
         id: this.nextId++,
         cost: index ? index.length : position.length / 3,
         position,
@@ -126,9 +170,17 @@ export class EdgeWorkerPool {
         thresholdDot: Math.cos(MathUtils.DEG2RAD * thresholdAngle),
         precision: 10 ** precisionPoints,
         computeBounds,
-        resolve,
-        reject,
-      });
+        resolve: (result) => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve(result);
+        },
+        reject: (reason) => {
+          signal?.removeEventListener("abort", onAbort);
+          reject(reason);
+        },
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.queue.push(task);
       if (!this.dispatchScheduled) {
         this.dispatchScheduled = true;
         queueMicrotask(() => {
@@ -150,6 +202,7 @@ export class EdgeWorkerPool {
     if (this.failure !== null) return;
     this.failure = error;
     for (const poolWorker of this.workers) {
+      this.clearTimer(poolWorker);
       poolWorker.worker.terminate();
       poolWorker.running?.reject(error);
     }
@@ -186,7 +239,7 @@ export class EdgeWorkerPool {
 
   private spawn(): PoolWorker {
     const worker = new Worker(this.workerUrl, { type: "module" });
-    const poolWorker: PoolWorker = { worker, running: null };
+    const poolWorker: PoolWorker = { worker, running: null, ready: false, timer: null };
     worker.onmessage = (event: MessageEvent<EdgeWorkerResponse>) => {
       this.onMessage(poolWorker, event.data);
     };
@@ -225,11 +278,50 @@ export class EdgeWorkerPool {
         index ? [position.buffer, index.buffer] : [position.buffer],
       );
       poolWorker.running = task;
+      if (poolWorker.ready) this.startTimer(poolWorker);
     } catch (error) {
       // The copy can fail to allocate. The worker received nothing, so it stays usable.
       this.idle.push(poolWorker);
       task.reject(error instanceof Error ? error : new Error(String(error)));
     }
+  }
+
+  private startTimer(poolWorker: PoolWorker): void {
+    const timeoutMs = this.taskTimeoutMs;
+    if (timeoutMs === undefined) return;
+    poolWorker.timer = setTimeout(() => this.replace(poolWorker, timeoutMs), timeoutMs);
+  }
+
+  private clearTimer(poolWorker: PoolWorker): void {
+    if (poolWorker.timer !== null) clearTimeout(poolWorker.timer);
+    poolWorker.timer = null;
+  }
+
+  /**
+   * Only terminate() stops a WASM call. The timer starts after the module
+   * loaded, so a worker that cannot load fails the pool instead of a loop of
+   * replacements.
+   */
+  private replace(poolWorker: PoolWorker, timeoutMs: number): void {
+    if (this.failure !== null) return;
+    poolWorker.timer = null;
+    poolWorker.worker.terminate();
+    this.workers.splice(this.workers.indexOf(poolWorker), 1);
+    poolWorker.running?.reject(
+      new Error(`EdgeWorkerPool: a task ran longer than ${timeoutMs} ms, so its worker stopped`),
+    );
+    poolWorker.running = null;
+    this.dispatchAfterRejection();
+  }
+
+  /**
+   * The reactions to a rejection, such as an abort of the other tasks of a
+   * merge, run in microtasks. A later task posts after all of them.
+   */
+  private dispatchAfterRejection(): void {
+    setTimeout(() => {
+      if (this.queue.length > 0) this.dispatch();
+    });
   }
 
   private onMessage(poolWorker: PoolWorker, message: EdgeWorkerResponse): void {
@@ -239,6 +331,11 @@ export class EdgeWorkerPool {
       this.fail(new Error(`EdgeWorkerPool: ${message.message}`));
       return;
     }
+    if (message.type === "ready") {
+      poolWorker.ready = true;
+      if (poolWorker.running !== null) this.startTimer(poolWorker);
+      return;
+    }
     const task = poolWorker.running;
     if (task === null || task.id !== message.id) {
       this.fail(
@@ -246,13 +343,16 @@ export class EdgeWorkerPool {
       );
       return;
     }
+    this.clearTimer(poolWorker);
     poolWorker.running = null;
     this.idle.push(poolWorker);
+    // After an abort, the promise is already rejected, and this result is discarded.
     if (message.type === "done") {
       task.resolve(toResult(message.position, message.bounds));
+      if (this.queue.length > 0) this.dispatch();
     } else {
       task.reject(new Error(`EdgeWorkerPool: ${message.message}`));
+      this.dispatchAfterRejection();
     }
-    if (this.queue.length > 0) this.dispatch();
   }
 }

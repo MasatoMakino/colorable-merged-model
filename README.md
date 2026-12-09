@@ -304,6 +304,8 @@ A relative URL resolves against the document, also for `wasmUrl`.
 - The pool runs at most `maxWorkers` workers. The default is `min(2, navigator.hardwareConcurrency - 1)`, and at least 1.
 - One pool can serve several views. Each worker keeps the largest memory that it has used. Call `edgeWorkerPool.terminate()` when no more edges are expected. After `terminate()`, the pool rejects every pending and later task.
 - When the worker or the WebAssembly module fails to load, the pool rejects every pending and later task, and `mergeWithDeferredEdges()` rejects.
+- When `mergeWithDeferredEdges()` rejects, its tasks that wait for a worker leave the pool. A task that a worker already runs ends, and the pool discards its result.
+- To stop a task that runs too long, set `taskTimeoutMs` in the options of `EdgeWorkerPool`. The time counts from when the worker has loaded the WebAssembly module. A task that runs longer rejects, and a new worker replaces its worker. Without `taskTimeoutMs`, a task can run for any time.
 
 The workers also compute the bounds of the edges, so the first render of the edge does not compute them on the main thread. The edge geometry gets a `boundingBox` equal to that of `computeBoundingBox()`, and a `boundingSphere` with the center of `computeBoundingSphere()`. Three.js draws transparent objects in the order of this center. The radius encloses the spheres of the geometries, so with several geometries it can be larger than that of `computeBoundingSphere()`. To let three.js compute both on the first render, set `computeBoundsInWorker: false` in `edgeOption`.
 
