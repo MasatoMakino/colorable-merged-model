@@ -15,13 +15,13 @@ export interface EdgeWorkerPoolOptions {
   maxWorkers?: number;
 }
 
+/**
+ * The bounds are the values that `computeBoundingBox()` and
+ * `computeBoundingSphere()` of three.js give for the position array. Both are
+ * null when `computeBounds` is false, or when the position array is empty.
+ */
 export interface EdgeWorkerResult {
   position: Float32Array;
-  /**
-   * The values that `computeBoundingBox()` and `computeBoundingSphere()` of
-   * three.js give for the position array. Null when `computeBounds` is false,
-   * or when the position array is empty.
-   */
   boundingBox: Box3 | null;
   boundingSphere: Sphere | null;
 }
@@ -65,8 +65,10 @@ function defaultMaxWorkers(): number {
  * worker keeps the largest memory that it has used: call {@link terminate}
  * when no more edges are expected.
  *
- * When a worker or the WASM module fails to load, the pool rejects every
- * pending task, terminates its workers, and rejects every later task.
+ * When a worker or the WASM module fails to load, a worker fails while it
+ * runs, or a worker sends a message that the pool cannot match, the pool
+ * rejects every pending task, terminates its workers, and rejects every later
+ * task.
  */
 export class EdgeWorkerPool {
   readonly maxWorkers: number;
@@ -81,6 +83,7 @@ export class EdgeWorkerPool {
 
   /**
    * @throws RangeError if `maxWorkers` is not a positive integer.
+   * @throws TypeError if a URL is relative and the global scope has no `location`.
    */
   constructor(options: EdgeWorkerPoolOptions) {
     const base = globalThis.location?.href;
@@ -95,11 +98,12 @@ export class EdgeWorkerPool {
   }
 
   /**
-   * Generates the same position array as `new FastEdgesGeometry(geometry,
+   * Resolves with the position array of `new FastEdgesGeometry(geometry,
    * thresholdAngle, { precisionPoints })` for a geometry with this position
-   * and index array.
+   * and index array, and with `computeBounds`, with its bounds.
    *
-   * With `computeBounds`, the worker also computes the bounds of the edges.
+   * A failure of this task rejects only this promise. A failure of the pool
+   * rejects every task.
    *
    * The pool copies the arrays when it posts the task to a worker, so keep
    * them unchanged until the promise settles. The tasks of one synchronous
@@ -162,7 +166,17 @@ export class EdgeWorkerPool {
     while (this.queue.length > 0) {
       let poolWorker = this.idle.pop();
       if (poolWorker === undefined && this.workers.length < this.maxWorkers) {
-        poolWorker = this.spawn();
+        try {
+          poolWorker = this.spawn();
+        } catch (error) {
+          // A cross-origin workerUrl throws here, before any worker event could fail the pool.
+          this.fail(
+            new Error(
+              `EdgeWorkerPool: the worker ${this.workerUrl.href} could not start: ${String(error)}`,
+            ),
+          );
+          return;
+        }
       }
       if (poolWorker === undefined) break;
       const task = this.queue.shift() as EdgeTask;
@@ -193,26 +207,34 @@ export class EdgeWorkerPool {
   }
 
   private post(poolWorker: PoolWorker, task: EdgeTask): void {
-    poolWorker.running = task;
-    // Transfer copies, so the caller keeps its arrays.
-    const position = task.position.slice();
-    const index = task.index?.slice() ?? null;
-    const message: EdgeWorkerTaskMessage = {
-      type: "task",
-      id: task.id,
-      position,
-      index,
-      thresholdDot: task.thresholdDot,
-      precision: task.precision,
-      computeBounds: task.computeBounds,
-    };
-    poolWorker.worker.postMessage(
-      message,
-      index ? [position.buffer, index.buffer] : [position.buffer],
-    );
+    try {
+      // Transfer copies, so the caller keeps its arrays.
+      const position = task.position.slice();
+      const index = task.index?.slice() ?? null;
+      const message: EdgeWorkerTaskMessage = {
+        type: "task",
+        id: task.id,
+        position,
+        index,
+        thresholdDot: task.thresholdDot,
+        precision: task.precision,
+        computeBounds: task.computeBounds,
+      };
+      poolWorker.worker.postMessage(
+        message,
+        index ? [position.buffer, index.buffer] : [position.buffer],
+      );
+      poolWorker.running = task;
+    } catch (error) {
+      // The copy can fail to allocate. The worker received nothing, so it stays usable.
+      this.idle.push(poolWorker);
+      task.reject(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
   private onMessage(poolWorker: PoolWorker, message: EdgeWorkerResponse): void {
+    // A message that arrives after the pool failed answers a task that the failure rejected.
+    if (this.failure !== null) return;
     if (message.type === "initError") {
       this.fail(new Error(`EdgeWorkerPool: ${message.message}`));
       return;

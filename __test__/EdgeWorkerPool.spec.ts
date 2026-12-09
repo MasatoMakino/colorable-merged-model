@@ -103,6 +103,10 @@ describe("EdgeWorkerPool", () => {
   it.each([
     ["a WASM module", { workerUrl: "/lib/edgeWorker.js", wasmUrl: "/lib/missing.wasm" }],
     ["a worker script", { workerUrl: "/lib/missing.js", wasmUrl: "/lib/edges.wasm" }],
+    [
+      "a worker that cannot start",
+      { workerUrl: "/lib/cross-origin.js", wasmUrl: "/lib/edges.wasm" },
+    ],
   ])(
     "%s that fails to load rejects every pending task and every later task, so a merge never waits for the pool",
     async (_, urls) => {
@@ -115,6 +119,18 @@ describe("EdgeWorkerPool", () => {
       expect(FakeEdgeWorker.instances.every((worker) => worker.terminated)).toBe(true);
     },
   );
+
+  it("a task that fails rejects only itself, so the other edges that share the pool go on", async () => {
+    const pool = createPool("/lib/edgeWorker.js", 1);
+    const [position] = arraysOf(new BoxGeometry());
+    // An index far beyond the position array makes the WASM module trap.
+    const broken = pool.generate(position, new Uint32Array([0, 1, 0x0fffffff]));
+
+    await expect(broken).rejects.toThrow("EdgeWorkerPool");
+    const next = await pool.generate(...arraysOf(new BoxGeometry()));
+    expect(next.position.length).toBeGreaterThan(0);
+    pool.terminate();
+  });
 
   it("terminate() stops the workers and rejects the pending tasks and every later task", async () => {
     const pool = createPool();
@@ -136,7 +152,7 @@ describe("EdgeWorkerPool", () => {
     const directory = "src/edgeWorker";
     for (const file of readdirSync(directory)) {
       const source = readFileSync(`${directory}/${file}`, "utf8");
-      for (const [, specifier] of source.matchAll(/from\s+"([^"]+)"/g)) {
+      for (const [, specifier] of source.matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)) {
         expect(specifier, file).toMatch(/^\.\/[^/]+\.js$/);
       }
     }

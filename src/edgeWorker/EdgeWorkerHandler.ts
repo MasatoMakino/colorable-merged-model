@@ -9,13 +9,22 @@ function errorMessage(error: unknown): string {
 }
 
 async function loadEdgesWasm(wasmUrl: string): Promise<EdgesWasmExports> {
-  const response = await fetch(wasmUrl);
+  let response: Response;
+  try {
+    response = await fetch(wasmUrl);
+  } catch (error) {
+    throw new Error(`EdgeWorker: failed to fetch ${wasmUrl}: ${errorMessage(error)}`);
+  }
   if (!response.ok) {
     throw new Error(`EdgeWorker: failed to fetch ${wasmUrl} (HTTP ${response.status})`);
   }
-  // instantiate() of the bytes, not instantiateStreaming(), accepts any MIME type of the server.
-  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
-  return instance.exports as unknown as EdgesWasmExports;
+  try {
+    // instantiate() of the bytes, not instantiateStreaming(), accepts any MIME type of the server.
+    const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
+    return instance.exports as unknown as EdgesWasmExports;
+  } catch (error) {
+    throw new Error(`EdgeWorker: failed to instantiate ${wasmUrl}: ${errorMessage(error)}`);
+  }
 }
 
 /**

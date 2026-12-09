@@ -39,6 +39,9 @@ export class FakeEdgeWorker {
   });
 
   constructor(readonly url: URL) {
+    if (url.pathname.endsWith("/cross-origin.js")) {
+      throw new DOMException("the worker script is cross-origin", "SecurityError");
+    }
     FakeEdgeWorker.instances.push(this);
     if (url.pathname.endsWith("/missing.js")) {
       setTimeout(() => this.onerror?.({ message: "" } as ErrorEvent));
