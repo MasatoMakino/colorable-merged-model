@@ -131,6 +131,7 @@ const view = new ColorableMergedView({
     edgeDetail?: number; // Default: 7
     useFastEdgesGeometry?: boolean;
     edgeWorkerPool?: EdgeWorkerPool; // Needs useFastEdgesGeometry: true
+    computeBoundsInWorker?: boolean; // Default: true
   };
 });
 ```
@@ -297,16 +298,16 @@ The package ships the worker and the WebAssembly module in `dist/edgeWorker/`. S
 
 A relative URL resolves against the document, also for `wasmUrl`.
 
-- `EdgeWorkerPool` needs `useFastEdgesGeometry: true`. Without it, the `ColorableMergedEdge` constructor throws.
-- The pool generates the same edges as `FastEdgesGeometry`.
+- The pool generates the same edges as `FastEdgesGeometry`, so it needs `useFastEdgesGeometry: true`. Without it, the `ColorableMergedEdge` constructor throws.
 - The pool generates the edges of a geometry above 256 triangles with a `Float32Array` position attribute that is not interleaved or normalized, and an index that is a `Uint16Array`, a `Uint32Array`, or absent. The main thread generates the edges of the other geometries.
 - `merge()` does not use the pool.
-- The pool runs at most `maxWorkers` workers. The default is `min(2, navigator.hardwareConcurrency - 1)`, and at least 1. The workers start at the first task.
+- The pool runs at most `maxWorkers` workers. The default is `min(2, navigator.hardwareConcurrency - 1)`, and at least 1.
 - One pool can serve several views. Each worker keeps the largest memory that it has used. Call `edgeWorkerPool.terminate()` when no more edges are expected. After `terminate()`, the pool rejects every pending and later task.
 - When the worker or the WebAssembly module fails to load, the pool rejects every pending and later task, and `mergeWithDeferredEdges()` rejects.
-- The pool needs no `SharedArrayBuffer`, so the page needs no cross-origin isolation.
 
-The pool takes the edge generation off the main thread. The upload of the merged geometries to the GPU still runs on the main thread when the view renders for the first time.
+The workers also compute the bounds of the edges, so the first render of the edge does not compute them on the main thread. The edge geometry gets a `boundingBox` equal to that of `computeBoundingBox()`, and a `boundingSphere` that encloses the spheres of the geometries. With several geometries, this sphere is larger than that of `computeBoundingSphere()`. To let three.js compute both on the first render, set `computeBoundsInWorker: false` in `edgeOption`.
+
+The first render still uploads the merged geometries to the GPU and computes the bounds of the body on the main thread.
 
 ### Custom Geometry ID Extraction
 
