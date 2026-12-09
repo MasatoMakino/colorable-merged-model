@@ -47,6 +47,7 @@
     "@types/color": "^4.2.0",
     "@types/three": "^0.187.0",
     "@vitest/coverage-istanbul": "catalog:",
+    "assemblyscript": "^0.28.21",
     "jsdom": "^31.0.1",
     "lil-gui": "^0.21.0",
     "three": "^0.187.0",
