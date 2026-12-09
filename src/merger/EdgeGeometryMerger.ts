@@ -1,4 +1,5 @@
 import { BufferGeometry, EdgesGeometry, Float32BufferAttribute } from "three";
+import type { EdgeWorkerPool } from "../EdgeWorkerPool.js";
 import {
   type ColorableMergedEdgeParam,
   FastEdgesGeometry,
@@ -112,11 +113,9 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
       const edges = await Promise.all(
-        this.sources.map((source) =>
-          deferred
-            ? this.toDeferredMergeSource(source.geometry, source.uniformIndex)
-            : this.toMergeSource(source.geometry, source.uniformIndex),
-        ),
+        deferred
+          ? this.toDeferredMergeSources()
+          : this.sources.map((source) => this.toMergeSource(source.geometry, source.uniformIndex)),
       );
       return this.applyMerge(edges);
     } catch (error) {
@@ -129,15 +128,27 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
     }
   }
 
-  private async toDeferredMergeSource(
-    geometry: BufferGeometry,
+  /**
+   * Submits the large sources to the pool first. The main thread converts the
+   * others in a later task, after the pool has posted its tasks to the workers.
+   */
+  private toDeferredMergeSources(): Promise<BufferGeometry>[] {
+    const pool = this.option.edgeWorkerPool;
+    const afterDispatch = new Promise((resolve) => setTimeout(resolve, 0));
+    return this.sources.map((source) => {
+      const input = pool ? readPoolInput(source.geometry) : null;
+      if (pool !== undefined && input !== null) {
+        return this.generateInPool(pool, input, source.uniformIndex);
+      }
+      return afterDispatch.then(() => this.toMergeSource(source.geometry, source.uniformIndex));
+    });
+  }
+
+  private async generateInPool(
+    pool: EdgeWorkerPool,
+    input: PoolInput,
     uniformIndex: number,
   ): Promise<BufferGeometry> {
-    const pool = this.option.edgeWorkerPool;
-    const input = pool ? readPoolInput(geometry) : null;
-    if (pool === undefined || input === null) {
-      return this.toMergeSource(geometry, uniformIndex);
-    }
     const position = await pool.generate(input.position, input.index, this.option.edgeDetail);
     const edges = new BufferGeometry();
     edges.setAttribute("position", new Float32BufferAttribute(position, 3));

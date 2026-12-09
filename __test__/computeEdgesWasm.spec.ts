@@ -9,6 +9,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { describe, expect, inject, it } from "vite-plus/test";
 import { FastEdgesGeometry } from "../src";
 import { computeEdgesWasm, type EdgesWasmExports } from "../src/edgeWorker/computeEdgesWasm.js";
+import type { EdgesWasmBinary } from "./providedContext.js";
 
 function mergedBoxes(count: number): BufferGeometry {
   const boxes: BufferGeometry[] = [];
@@ -25,7 +26,8 @@ function mergedBoxes(count: number): BufferGeometry {
 }
 
 async function instantiate(): Promise<EdgesWasmExports> {
-  const { instance } = await WebAssembly.instantiate(inject("edgesWasm"));
+  const binary: EdgesWasmBinary = inject("edgesWasm");
+  const { instance } = await WebAssembly.instantiate(binary);
   return instance.exports as unknown as EdgesWasmExports;
 }
 
@@ -46,9 +48,9 @@ function generate(
 describe("computeEdgesWasm", () => {
   const cases: [string, BufferGeometry, number][] = [
     ["a Uint16 index", new BoxGeometry(1, 1, 1, 3, 3, 3), 7],
-    ["a Uint32 index", mergedBoxes(6000), 7],
-    ["a smooth sphere at 1 degree", new SphereGeometry(1, 128, 128), 1],
-    ["a torus knot at 0.25 degrees", new TorusKnotGeometry(1, 0.3, 200, 32), 0.25],
+    ["a Uint32 index", mergedBoxes(30000), 7],
+    ["a smooth sphere at 1 degree", new SphereGeometry(1, 512, 512), 1],
+    ["a torus knot at 0.25 degrees", new TorusKnotGeometry(1, 0.3, 800, 128), 0.25],
     ["no index", new TorusKnotGeometry(1, 0.3, 100, 16).toNonIndexed(), 7],
   ];
 
@@ -64,7 +66,13 @@ describe("computeEdgesWasm", () => {
 
   it("one instance gives the same output for every construction in any size order, because a worker reuses its instance and its grown memory", async () => {
     const wasm = await instantiate();
-    const geometries = cases.map(([, geometry, thresholdAngle]) => ({ geometry, thresholdAngle }));
+    // Smaller than the cases above: the order of sizes matters here, not the size.
+    const geometries = [
+      { geometry: new BoxGeometry(1, 1, 1, 3, 3, 3), thresholdAngle: 7 },
+      { geometry: mergedBoxes(2000), thresholdAngle: 7 },
+      { geometry: new SphereGeometry(1, 96, 48), thresholdAngle: 1 },
+      { geometry: new TorusKnotGeometry(1, 0.3, 100, 16).toNonIndexed(), thresholdAngle: 7 },
+    ];
     for (const { geometry, thresholdAngle } of [...geometries, ...geometries.reverse()]) {
       const expected = new FastEdgesGeometry(geometry, thresholdAngle).getAttribute("position")
         .array as Float32Array;

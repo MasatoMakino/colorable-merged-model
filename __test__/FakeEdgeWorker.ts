@@ -1,6 +1,7 @@
 import { inject, vi } from "vite-plus/test";
 import { EdgeWorkerHandler } from "../src/edgeWorker/EdgeWorkerHandler.js";
 import type { EdgeWorkerRequest } from "../src/edgeWorker/messages.js";
+import type { EdgesWasmBinary } from "./providedContext.js";
 
 /**
  * Moves each transferred typed array of a message to a new buffer, as
@@ -63,7 +64,7 @@ export class FakeEdgeWorker {
 export function installFakeEdgeWorker(): string[] {
   FakeEdgeWorker.instances = [];
   const fetched: string[] = [];
-  const wasm = inject("edgesWasm");
+  const wasm: EdgesWasmBinary = inject("edgesWasm");
   vi.stubGlobal("Worker", FakeEdgeWorker);
   vi.stubGlobal("fetch", async (url: string) => {
     fetched.push(url);
