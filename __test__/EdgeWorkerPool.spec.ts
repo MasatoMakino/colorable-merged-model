@@ -153,7 +153,19 @@ describe("EdgeWorkerPool", () => {
     pool.terminate();
   });
 
-  it("an abort rejects a running task at once, and its worker serves the next task without a restart, because a restart loads the WASM module again", async () => {
+  it("an abort rejects a running task at once, also when its worker never answers, so a caller without taskTimeoutMs can stop waiting", async () => {
+    FakeEdgeWorker.stallFirstWorker = true;
+    const pool = createPool("/lib/edgeWorker.js", 1);
+    const abort = new AbortController();
+    const aborted = pool.generate(...arraysOf(new BoxGeometry()), { signal: abort.signal });
+    await Promise.resolve();
+
+    abort.abort(new Error("stop"));
+    await expect(aborted).rejects.toThrow("stop");
+    pool.terminate();
+  });
+
+  it("an abort of a running task leaves its worker in the pool, so the next task needs no restart, because a restart loads the WASM module again", async () => {
     const pool = createPool("/lib/edgeWorker.js", 1);
     const abort = new AbortController();
     const aborted = pool.generate(...arraysOf(new SphereGeometry(1, 64, 64)), {
@@ -169,14 +181,17 @@ describe("EdgeWorkerPool", () => {
     pool.terminate();
   });
 
-  it("with taskTimeoutMs, a task that runs longer rejects, and a new worker replaces its worker, so the tasks that wait go on", async () => {
-    FakeEdgeWorker.stallFirstWorker = true;
-    const pool = new EdgeWorkerPool({
+  const createTimeoutPool = () =>
+    new EdgeWorkerPool({
       workerUrl: "/lib/edgeWorker.js",
       wasmUrl: "/lib/edges.wasm",
       maxWorkers: 1,
       taskTimeoutMs: 50,
     });
+
+  it("with taskTimeoutMs, a task that runs longer rejects, and the pool stops its worker and starts another for the tasks that wait", async () => {
+    FakeEdgeWorker.stallFirstWorker = true;
+    const pool = createTimeoutPool();
     const stalled = pool.generate(...arraysOf(new SphereGeometry(1, 64, 64)));
     const waiting = pool.generate(...arraysOf(new BoxGeometry()));
 
@@ -186,6 +201,31 @@ describe("EdgeWorkerPool", () => {
       true,
       false,
     ]);
+    pool.terminate();
+  });
+
+  it("with taskTimeoutMs, a task on a worker that has served tasks also times out, so a stuck call on a reused worker does not hold the pool", async () => {
+    const pool = createTimeoutPool();
+    await pool.generate(...arraysOf(new BoxGeometry()));
+    FakeEdgeWorker.instances[0].stalls = true;
+
+    await expect(pool.generate(...arraysOf(new BoxGeometry()))).rejects.toThrow(
+      "longer than 50 ms",
+    );
+    expect((await pool.generate(...arraysOf(new BoxGeometry()))).position.length).toBeGreaterThan(
+      0,
+    );
+    expect(FakeEdgeWorker.instances[0].terminated).toBe(true);
+    pool.terminate();
+  });
+
+  it("with taskTimeoutMs, the time limit applies to each task alone, so a worker that ends a task in time keeps serving", async () => {
+    const pool = createTimeoutPool();
+    await pool.generate(...arraysOf(new BoxGeometry()));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    await pool.generate(...arraysOf(new BoxGeometry()));
+    expect(FakeEdgeWorker.instances.map((worker) => worker.terminated)).toStrictEqual([false]);
     pool.terminate();
   });
 

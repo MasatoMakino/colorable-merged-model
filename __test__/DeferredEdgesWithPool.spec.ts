@@ -214,6 +214,28 @@ describe("ColorableMergedView.mergeWithDeferredEdges with an edgeWorkerPool", ()
     pool.terminate();
   });
 
+  test("when a pool task times out, the merge rejects, and its tasks that wait for a worker leave the pool, so the next worker serves the next user first", async () => {
+    FakeEdgeWorker.stallFirstWorker = true;
+    const pool = new EdgeWorkerPool({
+      workerUrl: "/lib/edgeWorker.js",
+      wasmUrl: "/lib/edges.wasm",
+      maxWorkers: 1,
+      taskTimeoutMs: 50,
+    });
+    const view = await createView(pool, {
+      geometries: [
+        new SphereGeometry(1, 48, 24),
+        new TorusKnotGeometry(1, 0.3, 64, 12),
+        new SphereGeometry(1, 32, 16),
+      ],
+    });
+
+    await expect(view.mergeWithDeferredEdges()).rejects.toThrow("longer than 50 ms");
+    await pool.generate(new BoxGeometry().getAttribute("position").array as Float32Array, null);
+    expect(FakeEdgeWorker.instances[1].tasksReceived).toBe(1);
+    pool.terminate();
+  });
+
   test("a source that throws when the merge reads it rejects the merge before any task enters the pool, so no work outlives the merge", async () => {
     const pool = createPool();
     const unreadable = new BoxGeometry().toNonIndexed();

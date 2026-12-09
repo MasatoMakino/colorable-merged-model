@@ -19,8 +19,9 @@ export interface EdgeWorkerPoolOptions {
   /**
    * The longest time in milliseconds that a worker can run one task. The time
    * counts from when the worker has both the task and a loaded WASM module.
-   * A task that runs longer rejects, and a new worker replaces its worker.
-   * Without this option, a task can run for any time.
+   * A task that runs longer rejects, and the pool stops its worker. The pool
+   * starts a new worker when a task needs one. Without this option, a task
+   * can run for any time.
    */
   taskTimeoutMs?: number;
 }
@@ -35,7 +36,8 @@ export interface EdgeWorkerTaskOptions {
   /**
    * Rejects the task with the reason of the signal when the signal aborts. A
    * task that waits for a worker leaves the pool. A task that runs keeps its
-   * worker until the worker ends it, and the pool discards the result.
+   * worker until the worker ends it or `taskTimeoutMs` stops the worker, and
+   * the pool discards the result.
    */
   signal?: AbortSignal;
 }
@@ -74,7 +76,7 @@ function toResult(position: Float32Array, bounds: EdgeBounds | null): EdgeWorker
 
 interface PoolWorker {
   worker: Worker;
-  /** The task that the worker runs. It stays set after an abort, until the worker answers. */
+  /** The task that the worker runs. It stays set after an abort, until the worker answers or times out. */
   running: EdgeTask | null;
   ready: boolean;
   timer: ReturnType<typeof setTimeout> | null;
@@ -233,7 +235,10 @@ export class EdgeWorkerPool {
       }
       if (poolWorker === undefined) break;
       const task = this.queue.shift() as EdgeTask;
-      this.post(poolWorker, task);
+      if (!this.post(poolWorker, task)) {
+        this.dispatchAfterRejection();
+        return;
+      }
     }
   }
 
@@ -259,7 +264,8 @@ export class EdgeWorkerPool {
     return poolWorker;
   }
 
-  private post(poolWorker: PoolWorker, task: EdgeTask): void {
+  /** Returns false when the task rejected without reaching the worker. */
+  private post(poolWorker: PoolWorker, task: EdgeTask): boolean {
     try {
       // Transfer copies, so the caller keeps its arrays.
       const position = task.position.slice();
@@ -279,10 +285,12 @@ export class EdgeWorkerPool {
       );
       poolWorker.running = task;
       if (poolWorker.ready) this.startTimer(poolWorker);
+      return true;
     } catch (error) {
       // The copy can fail to allocate. The worker received nothing, so it stays usable.
       this.idle.push(poolWorker);
       task.reject(error instanceof Error ? error : new Error(String(error)));
+      return false;
     }
   }
 
@@ -299,8 +307,8 @@ export class EdgeWorkerPool {
 
   /**
    * Only terminate() stops a WASM call. The timer starts after the module
-   * loaded, so a worker that cannot load fails the pool instead of a loop of
-   * replacements.
+   * loads, so a download slower than `taskTimeoutMs` does not start a loop of
+   * replacements that each download the module again.
    */
   private replace(poolWorker: PoolWorker, timeoutMs: number): void {
     if (this.failure !== null) return;
@@ -316,7 +324,8 @@ export class EdgeWorkerPool {
 
   /**
    * The reactions to a rejection, such as an abort of the other tasks of a
-   * merge, run in microtasks. A later task posts after all of them.
+   * merge, run in microtasks. The pool posts the next edge task in a
+   * macrotask, after all of them.
    */
   private dispatchAfterRejection(): void {
     setTimeout(() => {

@@ -30,7 +30,8 @@ export class FakeEdgeWorker {
   /** The first worker never answers a task, as a WASM call that does not return. */
   static stallFirstWorker = false;
   tasksReceived = 0;
-  private readonly stalls: boolean;
+  /** Drops every later task, as a WASM call that does not return. */
+  stalls: boolean;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
   onmessageerror: (() => void) | null = null;

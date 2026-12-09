@@ -32,7 +32,7 @@ export interface EdgeWorkerDoneMessage {
   bounds: EdgeBounds | null;
 }
 
-/** The module loaded. The run time of a task counts from this message or from the task, whichever is later. */
+/** The module loaded. The run time of a task counts from this message or from the post of the task, whichever is later. */
 export interface EdgeWorkerReadyMessage {
   type: "ready";
 }
