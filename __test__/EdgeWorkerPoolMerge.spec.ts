@@ -96,6 +96,19 @@ const withUint16Index = (): BufferGeometry => {
   return geometry;
 };
 
+const normalizedIndex = (): BufferGeometry => {
+  const geometry = new BoxGeometry(1, 1, 1);
+  const index = geometry.getIndex()?.array ?? [];
+  geometry.setIndex(
+    new BufferAttribute(
+      Uint16Array.from(index, (value) => value * 3000),
+      1,
+      true,
+    ),
+  );
+  return geometry;
+};
+
 describe("EdgeWorkerPool.mergeGeometries", () => {
   beforeEach(() => {
     installFakeEdgeWorker();
@@ -133,6 +146,10 @@ describe("EdgeWorkerPool.mergeGeometries", () => {
     ["morph attributes", () => [morphed(0), morphed(2)]],
     ["a normalized Int16Array position", () => [quantized(0), quantized(2)]],
     ["an attribute with a gpuType", () => [withGpuType(0), withGpuType(2)]],
+    [
+      "a normalized index, which three.js reads through getX()",
+      () => [normalizedIndex(), normalizedIndex()],
+    ],
   ])(
     "the geometry of %s equals that of mergeGeometries() of three.js, because mergeWithDeferredEdges() must render as merge()",
     async (_, create) => {
@@ -173,6 +190,15 @@ describe("EdgeWorkerPool.mergeGeometries", () => {
         const geometry = box();
         const uv = geometry.getAttribute("uv");
         geometry.setAttribute("uv", new BufferAttribute(new Float32Array(uv.count * 3), 3));
+        return [box(), geometry];
+      },
+    ],
+    [
+      "a different normalized flag",
+      () => {
+        const geometry = box();
+        const uv = geometry.getAttribute("uv");
+        geometry.setAttribute("uv", new BufferAttribute(uv.array, 2, true));
         return [box(), geometry];
       },
     ],
