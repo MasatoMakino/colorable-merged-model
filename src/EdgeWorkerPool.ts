@@ -1,9 +1,12 @@
 import { Box3, MathUtils, Sphere, Vector3 } from "three";
 import type {
-  EdgeBounds,
+  EdgeWorkerBoundsDoneMessage,
+  EdgeWorkerBoundsTaskMessage,
+  EdgeWorkerDoneMessage,
   EdgeWorkerInitMessage,
   EdgeWorkerResponse,
   EdgeWorkerTaskMessage,
+  GeometryBounds,
 } from "./edgeWorker/messages.js";
 
 /** The upper bound of a setTimeout delay. A larger delay fires at once. */
@@ -53,22 +56,36 @@ export interface EdgeWorkerResult {
   boundingSphere: Sphere | null;
 }
 
-interface EdgeTask {
+/**
+ * The values that `computeBoundingBox()` and `computeBoundingSphere()` of
+ * three.js give for a position array.
+ */
+export interface GeometryBoundsResult {
+  boundingBox: Box3;
+  boundingSphere: Sphere;
+}
+
+export interface BoundsTaskOptions {
+  /** Rejects the task with the reason of the signal when the signal aborts, as in {@link EdgeWorkerTaskOptions}. */
+  signal?: AbortSignal;
+}
+
+type TaskMessage = EdgeWorkerTaskMessage | EdgeWorkerBoundsTaskMessage;
+type TaskAnswer = EdgeWorkerDoneMessage | EdgeWorkerBoundsDoneMessage;
+
+interface PoolTask {
   id: number;
+  isBounds: boolean;
   cost: number;
-  position: Float32Array;
-  index: Uint16Array | Uint32Array | null;
-  thresholdDot: number;
-  precision: number;
-  computeBounds: boolean;
-  resolve: (result: EdgeWorkerResult) => void;
+  /** Copies the arrays of the caller into a message, and lists the copies to transfer. */
+  createMessage: (id: number) => { message: TaskMessage; transfer: Transferable[] };
+  resolve: (answer: TaskAnswer) => void;
   reject: (reason: unknown) => void;
 }
 
-function toResult(position: Float32Array, bounds: EdgeBounds | null): EdgeWorkerResult {
-  if (bounds === null) return { position, boundingBox: null, boundingSphere: null };
+function toBoundsResult(bounds: GeometryBounds | null): GeometryBoundsResult | null {
+  if (bounds === null) return null;
   return {
-    position,
     boundingBox: new Box3(new Vector3(...bounds.min), new Vector3(...bounds.max)),
     boundingSphere: new Sphere(new Vector3(...bounds.center), bounds.radius),
   };
@@ -77,7 +94,7 @@ function toResult(position: Float32Array, bounds: EdgeBounds | null): EdgeWorker
 interface PoolWorker {
   worker: Worker;
   /** The task that the worker runs. It stays set after an abort, until the worker answers or times out. */
-  running: EdgeTask | null;
+  running: PoolTask | null;
   ready: boolean;
   timer: ReturnType<typeof setTimeout> | null;
 }
@@ -107,7 +124,7 @@ export class EdgeWorkerPool {
   private readonly wasmUrl: string;
   private readonly workers: PoolWorker[] = [];
   private readonly idle: PoolWorker[] = [];
-  private queue: EdgeTask[] = [];
+  private queue: PoolTask[] = [];
   private nextId = 0;
   private dispatchScheduled = false;
   private failure: Error | null = null;
@@ -147,16 +164,88 @@ export class EdgeWorkerPool {
    * rejects every task.
    *
    * The pool copies the arrays when it posts the task to a worker, so keep
-   * them unchanged until the promise settles. The tasks of one synchronous
-   * batch start with the largest one.
+   * them unchanged until the promise settles. The edge tasks of one
+   * synchronous batch start with the largest one, after the bounds tasks of
+   * the batch.
    */
   generate(
     position: Float32Array,
     index: Uint16Array | Uint32Array | null,
     options: EdgeWorkerTaskOptions = {},
   ): Promise<EdgeWorkerResult> {
-    if (this.failure !== null) return Promise.reject(this.failure);
     const { thresholdAngle = 1, precisionPoints = 6, computeBounds = false, signal } = options;
+    const thresholdDot = Math.cos(MathUtils.DEG2RAD * thresholdAngle);
+    const precision = 10 ** precisionPoints;
+    return this.enqueue(
+      {
+        isBounds: false,
+        cost: index ? index.length : position.length / 3,
+        createMessage: (id) => {
+          const positionCopy = position.slice();
+          const indexCopy = index?.slice() ?? null;
+          return {
+            message: {
+              type: "task",
+              id,
+              position: positionCopy,
+              index: indexCopy,
+              thresholdDot,
+              precision,
+              computeBounds,
+            },
+            transfer: indexCopy ? [positionCopy.buffer, indexCopy.buffer] : [positionCopy.buffer],
+          };
+        },
+      },
+      signal,
+      (answer) => {
+        const edges = answer as EdgeWorkerDoneMessage;
+        const bounds = toBoundsResult(edges.bounds);
+        return {
+          position: edges.position,
+          boundingBox: bounds?.boundingBox ?? null,
+          boundingSphere: bounds?.boundingSphere ?? null,
+        };
+      },
+    );
+  }
+
+  /**
+   * Resolves with the values that `computeBoundingBox()` and
+   * `computeBoundingSphere()` of three.js give for a geometry with this
+   * position array, or with null when the array is empty.
+   *
+   * The task does not wait for the WASM module. A batch runs its bounds tasks
+   * before its edge tasks. Failures, aborts, and the copy of the array work as
+   * in {@link generate}.
+   */
+  computeBounds(
+    position: Float32Array,
+    options: BoundsTaskOptions = {},
+  ): Promise<GeometryBoundsResult | null> {
+    return this.enqueue(
+      {
+        isBounds: true,
+        cost: position.length / 3,
+        createMessage: (id) => {
+          const positionCopy = position.slice();
+          return {
+            message: { type: "bounds", id, position: positionCopy },
+            transfer: [positionCopy.buffer],
+          };
+        },
+      },
+      options.signal,
+      (answer) => toBoundsResult((answer as EdgeWorkerBoundsDoneMessage).bounds),
+    );
+  }
+
+  private enqueue<T>(
+    spec: Pick<PoolTask, "isBounds" | "cost" | "createMessage">,
+    signal: AbortSignal | undefined,
+    toResult: (answer: TaskAnswer) => T,
+  ): Promise<T> {
+    if (this.failure !== null) return Promise.reject(this.failure);
     if (signal?.aborted) return Promise.reject(signal.reason);
     return new Promise((resolve, reject) => {
       const onAbort = () => {
@@ -164,17 +253,12 @@ export class EdgeWorkerPool {
         if (queued >= 0) this.queue.splice(queued, 1);
         task.reject(signal?.reason);
       };
-      const task: EdgeTask = {
+      const task: PoolTask = {
+        ...spec,
         id: this.nextId++,
-        cost: index ? index.length : position.length / 3,
-        position,
-        index,
-        thresholdDot: Math.cos(MathUtils.DEG2RAD * thresholdAngle),
-        precision: 10 ** precisionPoints,
-        computeBounds,
-        resolve: (result) => {
+        resolve: (answer) => {
           signal?.removeEventListener("abort", onAbort);
-          resolve(result);
+          resolve(toResult(answer));
         },
         reject: (reason) => {
           signal?.removeEventListener("abort", onAbort);
@@ -216,8 +300,10 @@ export class EdgeWorkerPool {
 
   private dispatch(): void {
     if (this.failure !== null) return;
-    // The largest geometry is the critical path of a batch.
-    this.queue.sort((a, b) => b.cost - a.cost || a.id - b.id);
+    // A body waits out of the view for its bounds. Among the edges, the largest geometry is the critical path of a batch.
+    this.queue.sort(
+      (a, b) => Number(b.isBounds) - Number(a.isBounds) || b.cost - a.cost || a.id - b.id,
+    );
     while (this.queue.length > 0) {
       let poolWorker = this.idle.pop();
       if (poolWorker === undefined && this.workers.length < this.maxWorkers) {
@@ -234,7 +320,7 @@ export class EdgeWorkerPool {
         }
       }
       if (poolWorker === undefined) break;
-      const task = this.queue.shift() as EdgeTask;
+      const task = this.queue.shift() as PoolTask;
       if (!this.post(poolWorker, task)) {
         this.dispatchAfterRejection();
         return;
@@ -265,24 +351,11 @@ export class EdgeWorkerPool {
   }
 
   /** Returns false when the task rejected without reaching the worker. */
-  private post(poolWorker: PoolWorker, task: EdgeTask): boolean {
+  private post(poolWorker: PoolWorker, task: PoolTask): boolean {
     try {
       // Transfer copies, so the caller keeps its arrays.
-      const position = task.position.slice();
-      const index = task.index?.slice() ?? null;
-      const message: EdgeWorkerTaskMessage = {
-        type: "task",
-        id: task.id,
-        position,
-        index,
-        thresholdDot: task.thresholdDot,
-        precision: task.precision,
-        computeBounds: task.computeBounds,
-      };
-      poolWorker.worker.postMessage(
-        message,
-        index ? [position.buffer, index.buffer] : [position.buffer],
-      );
+      const { message, transfer } = task.createMessage(task.id);
+      poolWorker.worker.postMessage(message, transfer);
       poolWorker.running = task;
       if (poolWorker.ready) this.startTimer(poolWorker);
       return true;
@@ -346,7 +419,9 @@ export class EdgeWorkerPool {
       return;
     }
     const task = poolWorker.running;
-    if (task === null || task.id !== message.id) {
+    const answersTask =
+      message.type === "taskError" || (message.type === "boundsDone") === task?.isBounds;
+    if (task === null || task.id !== message.id || !answersTask) {
       this.fail(
         new Error(`EdgeWorkerPool: a worker answered task ${message.id}, which it does not run`),
       );
@@ -356,8 +431,8 @@ export class EdgeWorkerPool {
     poolWorker.running = null;
     this.idle.push(poolWorker);
     // After an abort, the promise is already rejected, and this result is discarded.
-    if (message.type === "done") {
-      task.resolve(toResult(message.position, message.bounds));
+    if (message.type !== "taskError") {
+      task.resolve(message);
       if (this.queue.length > 0) this.dispatch();
     } else {
       task.reject(new Error(`EdgeWorkerPool: ${message.message}`));

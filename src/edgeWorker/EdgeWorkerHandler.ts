@@ -1,6 +1,11 @@
 import { computeBounds } from "./computeBounds.js";
 import { computeEdgesWasm, type EdgesWasmExports } from "./computeEdgesWasm.js";
-import type { EdgeWorkerRequest, EdgeWorkerResponse, EdgeWorkerTaskMessage } from "./messages.js";
+import type {
+  EdgeWorkerBoundsTaskMessage,
+  EdgeWorkerRequest,
+  EdgeWorkerResponse,
+  EdgeWorkerTaskMessage,
+} from "./messages.js";
 
 export type EdgeWorkerPost = (message: EdgeWorkerResponse, transfer: Transferable[]) => void;
 
@@ -46,7 +51,20 @@ export class EdgeWorkerHandler {
       );
       return;
     }
+    if (message.type === "bounds") {
+      // The bounds need no WASM module, so they do not wait for it to load.
+      this.runBounds(message);
+      return;
+    }
     void this.run(message);
+  }
+
+  private runBounds(task: EdgeWorkerBoundsTaskMessage): void {
+    try {
+      this.post({ type: "boundsDone", id: task.id, bounds: computeBounds(task.position) }, []);
+    } catch (error) {
+      this.post({ type: "taskError", id: task.id, message: errorMessage(error) }, []);
+    }
   }
 
   private async run(task: EdgeWorkerTaskMessage): Promise<void> {

@@ -105,7 +105,11 @@ const build = async (method: "deferred" | "merge") => {
   await new Promise((resolve) => requestAnimationFrame(resolve));
 
   const view = new ColorableMergedView({
-    bodyOption: { color: [1, 1, 1, 0.15] },
+    bodyOption: {
+      color: [1, 1, 1, 0.15],
+      edgeWorkerPool: setting.useEdgeWorkerPool ? pool : undefined,
+      computeBoundsInWorker: setting.computeBoundsInWorker,
+    },
     edgeOption: {
       color: [1, 1, 1, 0.8],
       useFastEdgesGeometry: true,
@@ -145,14 +149,14 @@ const build = async (method: "deferred" | "merge") => {
 
   if (method === "deferred") {
     const edgesMerged = view.mergeWithDeferredEdges();
-    lines.push(`body merged in the call: ${(performance.now() - start).toFixed(1)} ms`);
+    lines.push(`mergeWithDeferredEdges() returned: ${(performance.now() - start).toFixed(1)} ms`);
     showView();
     status.textContent = lines.join("\n");
-    // The record starts after the synchronous body merge: it shows the frames while the edges are generated.
+    // The record starts after the call: it shows the frames while the deferred work runs.
     monitor.start();
     await edgesMerged;
     lines.push(`edges merged: ${(performance.now() - start).toFixed(1)} ms`);
-    lines.push(`while the edges were generated: ${formatFrameStats(monitor.stop())}`);
+    lines.push(`after the call until the edges merged: ${formatFrameStats(monitor.stop())}`);
   } else {
     monitor.start();
     await view.merge();
@@ -163,7 +167,7 @@ const build = async (method: "deferred" | "merge") => {
   }
   const segments = (view.edge?.geometry.getAttribute("position")?.count ?? 0) / 2;
   lines.push(
-    `edge segments: ${segments.toLocaleString()}, edge visible: ${view.edge?.parent === view}`,
+    `edge segments: ${segments.toLocaleString()}, body visible: ${view.body?.parent === view}, edge visible: ${view.edge?.parent === view}`,
   );
   status.textContent = lines.join("\n");
 };

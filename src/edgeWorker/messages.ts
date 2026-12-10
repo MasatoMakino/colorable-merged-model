@@ -14,10 +14,20 @@ export interface EdgeWorkerTaskMessage {
   computeBounds: boolean;
 }
 
-export type EdgeWorkerRequest = EdgeWorkerInitMessage | EdgeWorkerTaskMessage;
+/** Computes the bounds of a position array, without generating edges. */
+export interface EdgeWorkerBoundsTaskMessage {
+  type: "bounds";
+  id: number;
+  position: Float32Array;
+}
 
-/** The boundingBox (min, max) and the boundingSphere (center, radius) of the edges. */
-export interface EdgeBounds {
+export type EdgeWorkerRequest =
+  | EdgeWorkerInitMessage
+  | EdgeWorkerTaskMessage
+  | EdgeWorkerBoundsTaskMessage;
+
+/** The boundingBox (min, max) and the boundingSphere (center, radius) of a position array. */
+export interface GeometryBounds {
   min: [number, number, number];
   max: [number, number, number];
   center: [number, number, number];
@@ -29,7 +39,14 @@ export interface EdgeWorkerDoneMessage {
   id: number;
   position: Float32Array;
   /** Null when the task did not ask for the bounds, or when the edges are empty. */
-  bounds: EdgeBounds | null;
+  bounds: GeometryBounds | null;
+}
+
+export interface EdgeWorkerBoundsDoneMessage {
+  type: "boundsDone";
+  id: number;
+  /** Null when the position array is empty. */
+  bounds: GeometryBounds | null;
 }
 
 /** The module loaded. The run time of a task counts from this message or from the post of the task, whichever is later. */
@@ -52,5 +69,6 @@ export interface EdgeWorkerTaskErrorMessage {
 export type EdgeWorkerResponse =
   | EdgeWorkerReadyMessage
   | EdgeWorkerDoneMessage
+  | EdgeWorkerBoundsDoneMessage
   | EdgeWorkerInitErrorMessage
   | EdgeWorkerTaskErrorMessage;
