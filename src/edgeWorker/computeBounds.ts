@@ -1,4 +1,4 @@
-import type { EdgeBounds } from "./messages.js";
+import type { GeometryBounds } from "./messages.js";
 
 /**
  * Computes the boundingBox and the boundingSphere that three.js computes for
@@ -6,7 +6,7 @@ import type { EdgeBounds } from "./messages.js";
  * order, so the values are identical. Returns null for an empty array, for
  * which three.js gives an empty box and a sphere of radius 0 at the origin.
  */
-export function computeBounds(position: Float32Array): EdgeBounds | null {
+export function computeBounds(position: Float32Array): GeometryBounds | null {
   const count = (position.length / 3) | 0;
   if (count === 0) return null;
   let minX = Infinity;

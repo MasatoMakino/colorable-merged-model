@@ -13,7 +13,9 @@ import {
   readGeometryCount,
   type TweenableColorMap,
 } from "../index.js";
+import { detachFromParent } from "./detachFromParent.js";
 import { GeometryMerger } from "./GeometryMerger.js";
+import { readPoolPosition } from "./readPoolPosition.js";
 
 interface EdgeSource {
   geometry: BufferGeometry;
@@ -46,20 +48,16 @@ const POOL_MIN_TRIANGLES = 256;
  * FastEdgesGeometry does not read from the plain array.
  */
 function readPoolInput(geometry: BufferGeometry): PoolInput | null {
-  const positionAttr = geometry.getAttribute("position");
   const indexAttr = geometry.getIndex();
-  const indexCount = indexAttr ? indexAttr.count : positionAttr.count;
+  const indexCount = indexAttr ? indexAttr.count : geometry.getAttribute("position").count;
   if (indexCount / 3 <= POOL_MIN_TRIANGLES) return null;
-  const isInterleaved =
-    (positionAttr as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute ===
-    true;
-  if (isInterleaved || positionAttr.normalized) return null;
-  if (!(positionAttr.array instanceof Float32Array)) return null;
+  const position = readPoolPosition(geometry);
+  if (position === null) return null;
   const index = indexAttr?.array ?? null;
   if (index !== null && !(index instanceof Uint16Array || index instanceof Uint32Array)) {
     return null;
   }
-  return { position: positionAttr.array, index };
+  return { position, index };
 }
 
 /**
@@ -98,8 +96,9 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    * object3D leaves its parent until the edge geometry is set: an empty
    * LineSegments makes raycasting throw, and WebGLNodesHandler keeps the
    * shader that it built for a geometry without attributes. When the promise
-   * resolves with an edge geometry, object3D returns to the same parent,
-   * unless the caller has added it to another parent meanwhile. Without
+   * resolves with an edge geometry, object3D returns to the same parent at
+   * its place among the siblings, unless the caller has added it to another
+   * parent meanwhile. Without
    * sources, object3D stays detached, as with {@link merge}. When the
    * generation fails, the promise rejects, object3D stays detached, and the
    * merger settles.
@@ -116,12 +115,9 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
    */
   async mergeDeferred(): Promise<void> {
     this.assertMutable();
-    const parent = this.object3D.parent;
-    parent?.remove(this.object3D);
+    const reattach = detachFromParent(this.object3D);
     const hasGeometry = await this.mergeEdgesWhilePending(true);
-    if (hasGeometry && this.object3D.parent === null) {
-      parent?.add(this.object3D);
-    }
+    if (hasGeometry) reattach();
   }
 
   /**

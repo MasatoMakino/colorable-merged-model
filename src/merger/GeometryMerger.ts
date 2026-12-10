@@ -28,7 +28,7 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   }
 
   /**
-   * True while a merge is generating geometries. add() and merge() reject
+   * True while a deferred merge has not set its geometry. add() and merge() reject
    * until it is false.
    */
   public get isMergePending(): boolean {
@@ -105,8 +105,16 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
    */
   async merge(): Promise<void> {
     this.assertMutable();
+    this.mergeSources();
+  }
+
+  /**
+   * Merges the converted geometries synchronously, without the checks of
+   * {@link assertMutable}. Returns and throws as {@link applyMerge}.
+   */
+  protected mergeSources(): boolean {
     try {
-      this.applyMerge(this.geometries);
+      return this.applyMerge(this.geometries);
     } finally {
       this.geometries.length = 0;
     }

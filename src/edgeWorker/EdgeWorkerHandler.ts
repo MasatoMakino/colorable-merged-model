@@ -1,6 +1,11 @@
 import { computeBounds } from "./computeBounds.js";
 import { computeEdgesWasm, type EdgesWasmExports } from "./computeEdgesWasm.js";
-import type { EdgeWorkerRequest, EdgeWorkerResponse, EdgeWorkerTaskMessage } from "./messages.js";
+import type {
+  EdgeWorkerBoundsTaskMessage,
+  EdgeWorkerRequest,
+  EdgeWorkerResponse,
+  EdgeWorkerTaskMessage,
+} from "./messages.js";
 
 export type EdgeWorkerPost = (message: EdgeWorkerResponse, transfer: Transferable[]) => void;
 
@@ -39,14 +44,27 @@ export class EdgeWorkerHandler {
   handle(message: EdgeWorkerRequest): void {
     if (message.type === "init") {
       this.wasm = loadEdgesWasm(message.wasmUrl);
-      // Registered before run() awaits the module, so "ready" precedes the answer of any task.
+      // Registered before run() awaits the module, so "ready" precedes the answer of any edge task.
       this.wasm.then(
         () => this.post({ type: "ready" }, []),
         (error: unknown) => this.post({ type: "initError", message: errorMessage(error) }, []),
       );
       return;
     }
+    if (message.type === "bounds") {
+      // The bounds need no WASM module, so they do not wait for it to load.
+      this.runBounds(message);
+      return;
+    }
     void this.run(message);
+  }
+
+  private runBounds(task: EdgeWorkerBoundsTaskMessage): void {
+    try {
+      this.post({ type: "boundsDone", id: task.id, bounds: computeBounds(task.position) }, []);
+    } catch (error) {
+      this.post({ type: "taskError", id: task.id, message: errorMessage(error) }, []);
+    }
   }
 
   private async run(task: EdgeWorkerTaskMessage): Promise<void> {
