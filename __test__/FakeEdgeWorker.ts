@@ -9,20 +9,15 @@ import type { EdgesWasmBinary } from "./providedContext.js";
  * another realm, which toStrictEqual tells apart.
  */
 function transferMessage<T extends object>(message: T, transfer: Transferable[]): T {
-  const move = (value: unknown): unknown => {
-    if (ArrayBuffer.isView(value)) {
-      if (!transfer.includes(value.buffer as ArrayBuffer)) return value;
+  const copy = { ...message } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(copy)) {
+    if (ArrayBuffer.isView(value) && transfer.includes(value.buffer as ArrayBuffer)) {
       const buffer = value.buffer as ArrayBuffer & { transfer(): ArrayBuffer };
       const TypedArray = value.constructor as new (buffer: ArrayBuffer) => ArrayBufferView;
-      return new TypedArray(buffer.transfer());
+      copy[key] = new TypedArray(buffer.transfer());
     }
-    if (Array.isArray(value)) return value.map(move);
-    if (value !== null && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, move(item)]));
-    }
-    return value;
-  };
-  return move(message) as T;
+  }
+  return copy as T;
 }
 
 /**

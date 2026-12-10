@@ -4,20 +4,16 @@ import type {
   EdgeWorkerBoundsTaskMessage,
   EdgeWorkerDoneMessage,
   EdgeWorkerInitMessage,
-  EdgeWorkerMergeDoneMessage,
-  EdgeWorkerMergeTaskMessage,
   EdgeWorkerResponse,
   EdgeWorkerTaskMessage,
   GeometryBounds,
-  MergeTaskSource,
 } from "./edgeWorker/messages.js";
 import {
   buildMergedGeometry,
-  copyMergeSource,
-  listMergeBuffers,
+  mergeInTasks,
   readBoundsAttribute,
   readMergeLayout,
-} from "./merger/workerMergeSources.js";
+} from "./merger/mergeGeometriesInTasks.js";
 
 /** The upper bound of a setTimeout delay. A larger delay fires at once. */
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
@@ -86,12 +82,15 @@ export interface MergeTaskOptions {
    * morph targets, is normalized, or is not a Float32Array. Defaults to false.
    */
   computeBounds?: boolean;
-  /** Rejects the task with the reason of the signal when the signal aborts, as in {@link EdgeWorkerTaskOptions}. */
+  /**
+   * Stops the merge between its tasks, and rejects with the reason of the
+   * signal, when the signal aborts. The bounds task works as in {@link EdgeWorkerTaskOptions}.
+   */
   signal?: AbortSignal;
 }
 
-type TaskMessage = EdgeWorkerTaskMessage | EdgeWorkerBoundsTaskMessage | EdgeWorkerMergeTaskMessage;
-type TaskAnswer = EdgeWorkerDoneMessage | EdgeWorkerBoundsDoneMessage | EdgeWorkerMergeDoneMessage;
+type TaskMessage = EdgeWorkerTaskMessage | EdgeWorkerBoundsTaskMessage;
+type TaskAnswer = EdgeWorkerDoneMessage | EdgeWorkerBoundsDoneMessage;
 
 interface PoolTask {
   id: number;
@@ -126,8 +125,8 @@ function defaultMaxWorkers(): number {
 }
 
 /**
- * A bounded pool of workers that generate edges with a WASM module, merge
- * geometries, and compute the bounds of geometries.
+ * A bounded pool of workers that generate edges with a WASM module, and
+ * compute the bounds of geometries.
  *
  * Each worker owns one WASM instance, so the pool needs no SharedArrayBuffer
  * and no cross-origin isolation. The workers start at the first task. An idle
@@ -267,12 +266,13 @@ export class EdgeWorkerPool {
    * geometry has the bounds that `computeBoundingBox()` and
    * `computeBoundingSphere()` of three.js give, except for an empty position.
    *
-   * The checks of three.js run in the call. The pool copies the arrays of each
-   * geometry in a task of its own after the calling task, so keep the
-   * geometries unchanged until the promise settles. A worker concatenates the
-   * copies. The task does not wait for the WASM module, and runs before the
-   * edge tasks of its batch, as a bounds task. Failures and aborts work as in
-   * {@link generate}.
+   * The checks of three.js run in the call. The merge runs on the main thread
+   * after the calling task, split into short tasks, so keep the geometries
+   * unchanged until the promise settles. A worker computes the bounds: the
+   * pool transfers the merged position array to it without a copy, and the
+   * worker transfers the array back. The bounds task does not wait for the
+   * WASM module, and runs before the edge tasks that wait for a worker.
+   * Failures and aborts work as in {@link generate}.
    *
    * Rejects with a RangeError when `geometries` is empty.
    */
@@ -285,38 +285,43 @@ export class EdgeWorkerPool {
     }
     const layout = readMergeLayout(geometries);
     if (layout === null) return null;
-    const boundsAttribute = options.computeBounds === true ? readBoundsAttribute(layout) : -1;
-    const sources: MergeTaskSource[] = [];
-    let cost = 0;
-    for (const geometry of geometries) {
-      // The copy of all geometries in one task would be as long a task as the merge on the main thread.
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    const { signal } = options;
+    const arrays = await mergeInTasks(geometries, layout, () => {
       if (this.failure !== null) throw this.failure;
-      options.signal?.throwIfAborted();
-      const source = copyMergeSource(geometry, layout);
-      sources.push(source);
-      cost += source.attributes[0]?.length ?? 0;
+      signal?.throwIfAborted();
+    });
+    const boundsAttribute = options.computeBounds === true ? readBoundsAttribute(layout) : -1;
+    let bounds: GeometryBoundsResult | null = null;
+    if (boundsAttribute >= 0) {
+      const position = arrays.attributes[boundsAttribute] as Float32Array;
+      const answer = await this.enqueue(
+        {
+          answerType: "boundsDone",
+          cost: position.length / 3,
+          createMessage: (id) => ({
+            message: { type: "bounds", id, position, returnPosition: true },
+            transfer: [position.buffer as ArrayBuffer],
+          }),
+        },
+        signal,
+        (answer: EdgeWorkerBoundsDoneMessage) => {
+          if (answer.position === undefined) {
+            throw new Error(
+              "the worker returned no position array; the worker file may come from another version of the library",
+            );
+          }
+          return { bounds: toBoundsResult(answer.bounds), position: answer.position };
+        },
+      );
+      arrays.attributes[boundsAttribute] = answer.position;
+      bounds = answer.bounds;
     }
-    return this.enqueue(
-      {
-        answerType: "mergeDone",
-        cost,
-        createMessage: (id) => ({
-          message: { type: "merge", id, sources, boundsAttribute },
-          transfer: listMergeBuffers(sources),
-        }),
-      },
-      options.signal,
-      (answer: EdgeWorkerMergeDoneMessage) => {
-        const merged = buildMergedGeometry(layout, answer);
-        const bounds = toBoundsResult(answer.bounds);
-        if (bounds !== null) {
-          merged.boundingBox = bounds.boundingBox;
-          merged.boundingSphere = bounds.boundingSphere;
-        }
-        return merged;
-      },
-    );
+    const merged = buildMergedGeometry(layout, arrays);
+    if (bounds !== null) {
+      merged.boundingBox = bounds.boundingBox;
+      merged.boundingSphere = bounds.boundingSphere;
+    }
+    return merged;
   }
 
   private enqueue<A extends TaskAnswer, T>(
@@ -380,10 +385,12 @@ export class EdgeWorkerPool {
 
   private dispatch(): void {
     if (this.failure !== null) return;
-    // A body waits out of the view for its merge and its bounds. Among the edges, the largest geometry is the critical path of a batch.
-    const isBodyTask = (task: PoolTask) => task.answerType !== "done";
+    // A body waits out of the view for its bounds. Among the edges, the largest geometry is the critical path of a batch.
     this.queue.sort(
-      (a, b) => Number(isBodyTask(b)) - Number(isBodyTask(a)) || b.cost - a.cost || a.id - b.id,
+      (a, b) =>
+        Number(b.answerType === "boundsDone") - Number(a.answerType === "boundsDone") ||
+        b.cost - a.cost ||
+        a.id - b.id,
     );
     while (this.queue.length > 0) {
       let poolWorker = this.idle.pop();

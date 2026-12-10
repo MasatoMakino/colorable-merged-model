@@ -13,8 +13,8 @@ export class BodyGeometryMerger extends GeometryMerger<ColorableMergedBodyParam>
    * Without `option.edgeWorkerPool`, or with `option.computeBoundsInWorker`
    * false, merges the geometries before the first await, as {@link merge}.
    *
-   * Otherwise, object3D leaves its parent at once. The pool copies the
-   * geometries after the current task ends, and a worker merges them and
+   * Otherwise, object3D leaves its parent at once. The geometries merge in
+   * short tasks after the current task ends, and a worker of the pool
    * computes the bounds of the merged geometry. object3D returns to the same
    * parent at its place among the siblings when the promise resolves, unless
    * the caller has added it to another parent meanwhile.

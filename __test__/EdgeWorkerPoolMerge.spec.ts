@@ -44,6 +44,26 @@ const indexedPoints = (vertexCount: number, index: number[]): BufferGeometry => 
   return geometry;
 };
 
+/** A position and an index each larger than one task of the merge, which splits them inside the geometry. */
+const largeIndexed = (): BufferGeometry => {
+  const vertexCount = 1_500_000;
+  const geometry = new BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new BufferAttribute(
+      Float32Array.from({ length: vertexCount * 3 }, (_, i) => i),
+      3,
+    ),
+  );
+  geometry.setIndex(
+    new BufferAttribute(
+      Uint32Array.from({ length: 2_500_000 }, (_, i) => (i * 7) % vertexCount),
+      1,
+    ),
+  );
+  return geometry;
+};
+
 const interleaved = (offset: number): BufferGeometry => {
   const source = new BoxGeometry(1, 1, 1).translate(offset, 0, 0);
   const position = source.getAttribute("position");
@@ -147,6 +167,10 @@ describe("EdgeWorkerPool.mergeGeometries", () => {
     ["a normalized Int16Array position", () => [quantized(0), quantized(2)]],
     ["an attribute with a gpuType", () => [withGpuType(0), withGpuType(2)]],
     [
+      "a geometry larger than one task of the merge",
+      () => [largeIndexed(), indexedPoints(10, [0, 1, 9])],
+    ],
+    [
       "a normalized index, which three.js reads through getX()",
       () => [normalizedIndex(), normalizedIndex()],
     ],
@@ -161,6 +185,8 @@ describe("EdgeWorkerPool.mergeGeometries", () => {
       expect(describeGeometry(merged as BufferGeometry)).toEqual(describeGeometry(expected));
       pool.terminate();
     },
+    // The comparison of the large geometry takes seconds in jsdom.
+    20_000,
   );
 
   const box = () => new BoxGeometry(1, 1, 1);
@@ -224,4 +250,14 @@ describe("EdgeWorkerPool.mergeGeometries", () => {
       pool.terminate();
     },
   );
+
+  test("an abort stops the merge between its tasks and rejects with the reason, so a cancelled view does not keep the main thread busy", async () => {
+    const pool = createPool();
+    const controller = new AbortController();
+    const merged = pool.mergeGeometries([box(), box()], { signal: controller.signal });
+    controller.abort(new Error("cancelled"));
+
+    await expect(merged).rejects.toThrow("cancelled");
+    pool.terminate();
+  });
 });

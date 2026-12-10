@@ -87,9 +87,9 @@ export class ColorableMergedView extends Group {
    *
    * Without `bodyOption.edgeWorkerPool`, or with
    * `bodyOption.computeBoundsInWorker` false, the body geometry is set when
-   * this method returns. Otherwise, the body leaves the view, a worker merges
-   * it and computes its bounds after the calling task ends, and the body
-   * returns to the view with the merged geometry. The edge leaves the view until its geometry is set, and returns
+   * this method returns. Otherwise, the body leaves the view, merges in short
+   * tasks after the calling task ends, and returns to the view when a worker
+   * has computed its bounds. The edge leaves the view until its geometry is set, and returns
    * to the view when the promise resolves. Materials and color changes work
    * while the body and the edges are pending. The promise settles after both
    * the body and the edge merge settle. See BodyGeometryMerger.mergeDeferred
