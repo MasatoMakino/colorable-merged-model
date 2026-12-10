@@ -1,4 +1,4 @@
-import { Box3, MathUtils, Sphere, Vector3 } from "three";
+import { Box3, type BufferGeometry, MathUtils, Sphere, Vector3 } from "three";
 import type {
   EdgeWorkerBoundsDoneMessage,
   EdgeWorkerBoundsTaskMessage,
@@ -8,6 +8,12 @@ import type {
   EdgeWorkerTaskMessage,
   GeometryBounds,
 } from "./edgeWorker/messages.js";
+import {
+  buildMergedGeometry,
+  mergeInTasks,
+  readBoundsAttribute,
+  readMergeLayout,
+} from "./merger/mergeGeometriesInTasks.js";
 
 /** The upper bound of a setTimeout delay. A larger delay fires at once. */
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
@@ -70,6 +76,20 @@ export interface BoundsTaskOptions {
   signal?: AbortSignal;
 }
 
+export interface MergeTaskOptions {
+  /**
+   * Also compute the bounds of the merged geometry. The geometry gets no
+   * bounds when its position is absent or empty, has morph targets, is
+   * normalized, or is not a Float32Array. Defaults to false.
+   */
+  computeBounds?: boolean;
+  /**
+   * Stops the merge between its tasks, and rejects with the reason of the
+   * signal, when the signal aborts. The bounds task works as in {@link EdgeWorkerTaskOptions}.
+   */
+  signal?: AbortSignal;
+}
+
 type TaskMessage = EdgeWorkerTaskMessage | EdgeWorkerBoundsTaskMessage;
 type TaskAnswer = EdgeWorkerDoneMessage | EdgeWorkerBoundsDoneMessage;
 
@@ -78,7 +98,10 @@ interface PoolTask {
   /** The type of the message that answers the task, besides "taskError". */
   answerType: TaskAnswer["type"];
   cost: number;
-  /** Copies the arrays of the caller into a message, and lists the copies to transfer. */
+  /**
+   * Builds the message and lists the buffers to transfer. generate() and
+   * computeBounds() transfer copies, so the caller keeps its arrays.
+   */
   createMessage: (id: number) => { message: TaskMessage; transfer: Transferable[] };
   resolve: (answer: TaskAnswer) => void;
   reject: (reason: unknown) => void;
@@ -107,7 +130,8 @@ function defaultMaxWorkers(): number {
 
 /**
  * A bounded pool of workers that generate edges with a WASM module, and
- * compute the bounds of geometries.
+ * compute the bounds of geometries. {@link mergeGeometries} merges geometries
+ * on the main thread in short tasks and computes their bounds in a worker.
  *
  * Each worker owns one WASM instance, so the pool needs no SharedArrayBuffer
  * and no cross-origin isolation. The workers start at the first task. An idle
@@ -241,6 +265,77 @@ export class EdgeWorkerPool {
     );
   }
 
+  /**
+   * Resolves with the geometry that `mergeGeometries(geometries)` of three.js
+   * returns, or with null where it returns null, with the reason in the
+   * console as three.js gives it. With `computeBounds`, the geometry has the
+   * bounds that `computeBoundingBox()` and `computeBoundingSphere()` of
+   * three.js give, except in the cases that {@link MergeTaskOptions} lists.
+   *
+   * The checks of three.js run in the call. The merge runs on the main thread
+   * after the calling task, split into short tasks, so keep the geometries
+   * unchanged until the promise settles. A worker computes the bounds: the
+   * pool transfers the merged position array to it without a copy, and the
+   * worker transfers the array back. The bounds task does not wait for the
+   * WASM module, and runs before the edge tasks that wait for a worker. It
+   * waits for a worker that an edge task holds. A failure of the pool, or an
+   * abort of `options.signal`, rejects the merge, also before it starts.
+   *
+   * Rejects with a RangeError when `geometries` is empty.
+   */
+  async mergeGeometries(
+    geometries: readonly BufferGeometry[],
+    options: MergeTaskOptions = {},
+  ): Promise<BufferGeometry | null> {
+    if (geometries.length === 0) {
+      throw new RangeError("EdgeWorkerPool: mergeGeometries() needs at least one geometry");
+    }
+    const { signal } = options;
+    const checkpoint = () => {
+      if (this.failure !== null) throw this.failure;
+      signal?.throwIfAborted();
+    };
+    checkpoint();
+    const layout = readMergeLayout(geometries);
+    if (layout === null) return null;
+    const arrays = await mergeInTasks(geometries, layout, checkpoint);
+    const boundsAttribute = options.computeBounds === true ? readBoundsAttribute(layout) : -1;
+    let bounds: GeometryBoundsResult | null = null;
+    if (boundsAttribute >= 0) {
+      const position = arrays.attributes[boundsAttribute] as Float32Array;
+      const answer = await this.enqueue(
+        {
+          answerType: "boundsDone",
+          cost: position.length / 3,
+          createMessage: (id) => ({
+            message: { type: "bounds", id, position, returnPosition: true },
+            transfer: [position.buffer as ArrayBuffer],
+          }),
+        },
+        signal,
+        (answer: EdgeWorkerBoundsDoneMessage) => {
+          if (answer.position === undefined) {
+            throw new Error(
+              "the worker returned no position array; the worker file may come from another version of the library",
+            );
+          }
+          if (answer.bounds === null && answer.position.length > 0) {
+            throw new Error("the worker returned no bounds for a non-empty position array");
+          }
+          return { bounds: toBoundsResult(answer.bounds), position: answer.position };
+        },
+      );
+      arrays.attributes[boundsAttribute] = answer.position;
+      bounds = answer.bounds;
+    }
+    const merged = buildMergedGeometry(layout, arrays);
+    if (bounds !== null) {
+      merged.boundingBox = bounds.boundingBox;
+      merged.boundingSphere = bounds.boundingSphere;
+    }
+    return merged;
+  }
+
   private enqueue<A extends TaskAnswer, T>(
     spec: Pick<PoolTask, "cost" | "createMessage"> & { answerType: A["type"] },
     signal: AbortSignal | undefined,
@@ -358,14 +453,13 @@ export class EdgeWorkerPool {
   /** Returns false when the task rejected without reaching the worker. */
   private post(poolWorker: PoolWorker, task: PoolTask): boolean {
     try {
-      // Transfer copies, so the caller keeps its arrays.
       const { message, transfer } = task.createMessage(task.id);
       poolWorker.worker.postMessage(message, transfer);
       poolWorker.running = task;
       if (poolWorker.ready) this.startTimer(poolWorker);
       return true;
     } catch (error) {
-      // The copy can fail to allocate. The worker received nothing, so it stays usable.
+      // A copy for the message can fail to allocate. The worker received nothing, so it stays usable.
       this.idle.push(poolWorker);
       task.reject(error instanceof Error ? error : new Error(String(error)));
       return false;

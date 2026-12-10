@@ -58,6 +58,28 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
     pool.terminate();
   });
 
+  test("the body geometry of the deferred merge equals that of merge(), with the model index attribute, so both methods render the same body", async () => {
+    const pool = createPool();
+    const deferred = await createView(pool);
+    const synchronous = await createView(pool);
+    await deferred.mergeWithDeferredEdges();
+    await synchronous.merge();
+    const describeBody = (geometry: BufferGeometry) => ({
+      index: geometry.index?.array,
+      attributes: Object.entries(geometry.attributes).map(([name, attribute]) => [
+        name,
+        attribute.array,
+        attribute.itemSize,
+        attribute.normalized,
+      ]),
+    });
+
+    expect(describeBody(deferred.body?.geometry as BufferGeometry)).toEqual(
+      describeBody(synchronous.body?.geometry as BufferGeometry),
+    );
+    pool.terminate();
+  });
+
   test("the body leaves the view in the call and merges after the calling task, so the call does not hold the main thread for the merge and no render shows the body without bounds", async () => {
     const pool = createPool();
     const view = await createView(pool);
@@ -78,7 +100,9 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
   test("merge() does not use the pool for the body, so it works without the worker files", async () => {
     const view = await createView(createPool("/lib/missing.js"));
 
-    await view.merge();
+    const merged = view.merge();
+    expect(view.body?.geometry.getAttribute("position")).toBeDefined();
+    await merged;
     expect(view.body?.parent).toBe(view);
     expect(view.body?.geometry.boundingSphere).toBeNull();
     expect(FakeEdgeWorker.instances).toHaveLength(0);
@@ -127,13 +151,16 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
     },
   );
 
-  test("when the pool rejects, the merge rejects and the body stays out of the view, with no fallback to the bounds of three.js", async () => {
+  test("when the pool rejects, the merge rejects and the body stays out of the view, with no fallback to the merge of three.js", async () => {
     const pool = createPool();
     pool.terminate();
     const view = await createView(pool);
 
     await expect(view.mergeWithDeferredEdges()).rejects.toThrow("EdgeWorkerPool");
     expect(view.body?.parent).toBeNull();
+    // The merger settles, so a retry does not merge the released sources into an empty body.
+    expect(view.body?.geometryMerger.isMergePending).toBe(false);
+    await expect(view.body?.geometryMerger.merge()).rejects.toThrow("has settled");
   });
 
   test("when the deferred body merge fails, the merge rejects and the body stays out of the view, so no render shows a body without a merged geometry", async () => {
@@ -144,6 +171,8 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
 
     await expect(view.mergeWithDeferredEdges()).rejects.toThrow("cannot be merged");
     expect(view.body?.parent).toBeNull();
+    expect(view.body?.geometryMerger.isMergePending).toBe(false);
+    await expect(view.body?.geometryMerger.merge()).rejects.toThrow("has settled");
     pool.terminate();
   });
 
@@ -153,7 +182,13 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
   ])(
     "the body and the edge return to their places among the children when %s, because with sortObjects false the renderer draws the children in their order",
     async (_, edgeUsesPool) => {
-      const pool = createPool();
+      // When the edge uses the pool, the edges hold two workers while they wait for the slow
+      // module. The bounds task of the body runs in the third worker, so the body returns first.
+      const pool = new EdgeWorkerPool({
+        workerUrl: "/lib/edgeWorker.js",
+        wasmUrl: "/slow/edges.wasm",
+        maxWorkers: 3,
+      });
       const view = new ColorableMergedView({
         bodyOption: { color: [1, 1, 1, 1], edgeWorkerPool: pool },
         edgeOption: {

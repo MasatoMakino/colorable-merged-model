@@ -19,6 +19,8 @@ export interface EdgeWorkerBoundsTaskMessage {
   type: "bounds";
   id: number;
   position: Float32Array;
+  /** Transfer the position array back with the answer. */
+  returnPosition?: boolean;
 }
 
 export type EdgeWorkerRequest =
@@ -47,6 +49,8 @@ export interface EdgeWorkerBoundsDoneMessage {
   id: number;
   /** Null when the position array is empty. */
   bounds: GeometryBounds | null;
+  /** The position array of the task, when the task asked for it. */
+  position?: Float32Array;
 }
 
 /** The module loaded. The run time of a task counts from this message or from the post of the task, whichever is later. */
