@@ -100,6 +100,28 @@ describe("EdgeWorkerPool", () => {
     pool.terminate();
   });
 
+  it("a bounds task does not wait for the WASM module, because a body stays out of the view until its bounds arrive", async () => {
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    const pool = createPool();
+    const result = await pool.computeBounds(arraysOf(new BoxGeometry(1, 1, 1))[0]);
+    expect(result?.boundingSphere).not.toBeNull();
+    pool.terminate();
+  });
+
+  it("a bounds task runs before the edge tasks that already wait, so a body does not wait for the edges of other views", async () => {
+    const pool = createPool("/lib/edgeWorker.js", 1);
+    const geometry = new TorusKnotGeometry(1, 0.3, 64, 16);
+    const settled: string[] = [];
+    const edges = [1, 2, 3].map((i) =>
+      pool.generate(...arraysOf(geometry)).then(() => settled.push(`edges${i}`)),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const bounds = pool.computeBounds(arraysOf(geometry)[0]).then(() => settled.push("bounds"));
+    await Promise.all([...edges, bounds]);
+    expect(settled.indexOf("bounds")).toBe(1);
+    pool.terminate();
+  });
+
   it("the pool runs no more workers than maxWorkers, because each worker keeps its WASM memory", async () => {
     const pool = createPool("/lib/edgeWorker.js", 2);
     const geometry = new BoxGeometry(1, 1, 1, 4, 4, 4);

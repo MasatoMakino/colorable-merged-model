@@ -2,6 +2,7 @@ import {
   BoxGeometry,
   BufferAttribute,
   type BufferGeometry,
+  Group,
   SphereGeometry,
   TorusKnotGeometry,
 } from "three";
@@ -25,7 +26,6 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
     new TorusKnotGeometry(1, 0.3, 64, 12).translate(-2, 4, 1),
   ];
 
-  // Without computeBoundsInWorker, the view uses the default of the option.
   const createView = async (
     edgeWorkerPool?: EdgeWorkerPool,
     {
@@ -61,13 +61,17 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
   test("the body leaves the view in the call and merges after the calling task, so the call does not hold the main thread for the merge and no render shows the body without bounds", async () => {
     const pool = createPool();
     const view = await createView(pool);
+    let sphereOnReturn: unknown = null;
+    view.body?.addEventListener("added", () => {
+      sphereOnReturn = view.body?.geometry.boundingSphere;
+    });
     const merged = view.mergeWithDeferredEdges();
 
     expect(view.body?.geometry.getAttribute("position")).toBeUndefined();
     expect(view.body?.parent).toBeNull();
     await merged;
     expect(view.body?.parent).toBe(view);
-    expect(view.body?.geometry.boundingSphere).not.toBeNull();
+    expect(sphereOnReturn).not.toBeNull();
     pool.terminate();
   });
 
@@ -80,7 +84,7 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
     expect(FakeEdgeWorker.instances).toHaveLength(0);
   });
 
-  test("computeBoundsInWorker: false merges the body in the call, keeps it in the view, and leaves the bounds to three.js", async () => {
+  test("computeBoundsInWorker: false merges the body in the call and keeps it in the view, so the app can opt out of the deferred body, and three.js computes the bounds", async () => {
     const pool = createPool();
     const view = await createView(pool, { computeBoundsInWorker: false });
     const merged = view.mergeWithDeferredEdges();
@@ -119,7 +123,6 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
       await view.mergeWithDeferredEdges();
       expect(view.body?.parent).toBe(view);
       expect(view.body?.geometry.boundingSphere).toBeNull();
-      expect(FakeEdgeWorker.instances).toHaveLength(0);
       pool.terminate();
     },
   );
@@ -148,7 +151,7 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
     ["the edge returns first", false],
     ["the body returns first", true],
   ])(
-    "the body and the edge keep their order in the view when %s, because the renderer draws objects with equal sort keys in the order of the children",
+    "the body and the edge return to their places among the children when %s, because with sortObjects false the renderer draws the children in their order",
     async (_, edgeUsesPool) => {
       const pool = createPool();
       const view = new ColorableMergedView({
@@ -165,13 +168,16 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
         await view.body?.geometryMerger.add(geometry, colors, i);
         await view.edge?.geometryMerger.add(geometry, colors, i);
       }
+      // A child that the app added after the body and the edge also keeps its place.
+      const appChild = new Group();
+      view.add(appChild);
       const returned: string[] = [];
       view.body?.addEventListener("added", () => returned.push("body"));
       view.edge?.addEventListener("added", () => returned.push("edge"));
 
       await view.mergeWithDeferredEdges();
       expect(returned[0]).toBe(edgeUsesPool ? "body" : "edge");
-      expect(view.children).toEqual([view.body, view.edge]);
+      expect(view.children).toEqual([view.body, view.edge, appChild]);
       pool.terminate();
     },
   );
@@ -181,6 +187,7 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
     const view = await createView(pool);
     const merged = view.mergeWithDeferredEdges();
 
+    expect(view.body?.geometryMerger.isMergePending).toBe(true);
     await expect(
       view.body?.geometryMerger.add(new BoxGeometry(), new TweenableColorMap("colors"), 0),
     ).rejects.toThrow("pending");

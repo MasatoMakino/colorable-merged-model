@@ -75,7 +75,8 @@ type TaskAnswer = EdgeWorkerDoneMessage | EdgeWorkerBoundsDoneMessage;
 
 interface PoolTask {
   id: number;
-  isBounds: boolean;
+  /** The type of the message that answers the task, besides "taskError". */
+  answerType: TaskAnswer["type"];
   cost: number;
   /** Copies the arrays of the caller into a message, and lists the copies to transfer. */
   createMessage: (id: number) => { message: TaskMessage; transfer: Transferable[] };
@@ -105,12 +106,13 @@ function defaultMaxWorkers(): number {
 }
 
 /**
- * A bounded pool of workers that generate edges with a WASM module.
+ * A bounded pool of workers that generate edges with a WASM module, and
+ * compute the bounds of geometries.
  *
  * Each worker owns one WASM instance, so the pool needs no SharedArrayBuffer
  * and no cross-origin isolation. The workers start at the first task. An idle
  * worker keeps the largest memory that it has used: call {@link terminate}
- * when no more edges are expected.
+ * when no more merges use the pool.
  *
  * When a worker or the WASM module fails to load, a worker fails while it
  * runs, or a worker sends a message that the pool cannot match, the pool
@@ -178,7 +180,7 @@ export class EdgeWorkerPool {
     const precision = 10 ** precisionPoints;
     return this.enqueue(
       {
-        isBounds: false,
+        answerType: "done",
         cost: index ? index.length : position.length / 3,
         createMessage: (id) => {
           const positionCopy = position.slice();
@@ -198,11 +200,10 @@ export class EdgeWorkerPool {
         },
       },
       signal,
-      (answer) => {
-        const edges = answer as EdgeWorkerDoneMessage;
-        const bounds = toBoundsResult(edges.bounds);
+      (answer: EdgeWorkerDoneMessage) => {
+        const bounds = toBoundsResult(answer.bounds);
         return {
-          position: edges.position,
+          position: answer.position,
           boundingBox: bounds?.boundingBox ?? null,
           boundingSphere: bounds?.boundingSphere ?? null,
         };
@@ -225,7 +226,7 @@ export class EdgeWorkerPool {
   ): Promise<GeometryBoundsResult | null> {
     return this.enqueue(
       {
-        isBounds: true,
+        answerType: "boundsDone",
         cost: position.length / 3,
         createMessage: (id) => {
           const positionCopy = position.slice();
@@ -236,14 +237,14 @@ export class EdgeWorkerPool {
         },
       },
       options.signal,
-      (answer) => toBoundsResult((answer as EdgeWorkerBoundsDoneMessage).bounds),
+      (answer: EdgeWorkerBoundsDoneMessage) => toBoundsResult(answer.bounds),
     );
   }
 
-  private enqueue<T>(
-    spec: Pick<PoolTask, "isBounds" | "cost" | "createMessage">,
+  private enqueue<A extends TaskAnswer, T>(
+    spec: Pick<PoolTask, "cost" | "createMessage"> & { answerType: A["type"] },
     signal: AbortSignal | undefined,
-    toResult: (answer: TaskAnswer) => T,
+    toResult: (answer: A) => T,
   ): Promise<T> {
     if (this.failure !== null) return Promise.reject(this.failure);
     if (signal?.aborted) return Promise.reject(signal.reason);
@@ -258,7 +259,8 @@ export class EdgeWorkerPool {
         id: this.nextId++,
         resolve: (answer) => {
           signal?.removeEventListener("abort", onAbort);
-          resolve(toResult(answer));
+          // onMessage passes only an answer of answerType.
+          resolve(toResult(answer as A));
         },
         reject: (reason) => {
           signal?.removeEventListener("abort", onAbort);
@@ -302,7 +304,10 @@ export class EdgeWorkerPool {
     if (this.failure !== null) return;
     // A body waits out of the view for its bounds. Among the edges, the largest geometry is the critical path of a batch.
     this.queue.sort(
-      (a, b) => Number(b.isBounds) - Number(a.isBounds) || b.cost - a.cost || a.id - b.id,
+      (a, b) =>
+        Number(b.answerType === "boundsDone") - Number(a.answerType === "boundsDone") ||
+        b.cost - a.cost ||
+        a.id - b.id,
     );
     while (this.queue.length > 0) {
       let poolWorker = this.idle.pop();
@@ -397,7 +402,7 @@ export class EdgeWorkerPool {
 
   /**
    * The reactions to a rejection, such as an abort of the other tasks of a
-   * merge, run in microtasks. The pool posts the next edge task in a
+   * merge, run in microtasks. The pool posts the next task in a
    * macrotask, after all of them.
    */
   private dispatchAfterRejection(): void {
@@ -419,11 +424,17 @@ export class EdgeWorkerPool {
       return;
     }
     const task = poolWorker.running;
-    const answersTask =
-      message.type === "taskError" || (message.type === "boundsDone") === task?.isBounds;
-    if (task === null || task.id !== message.id || !answersTask) {
+    if (task === null || task.id !== message.id) {
       this.fail(
         new Error(`EdgeWorkerPool: a worker answered task ${message.id}, which it does not run`),
+      );
+      return;
+    }
+    if (message.type !== "taskError" && message.type !== task.answerType) {
+      this.fail(
+        new Error(
+          `EdgeWorkerPool: a worker answered task ${message.id} with "${message.type}" instead of "${task.answerType}"; the worker file may come from another version of the library`,
+        ),
       );
       return;
     }
@@ -432,7 +443,17 @@ export class EdgeWorkerPool {
     this.idle.push(poolWorker);
     // After an abort, the promise is already rejected, and this result is discarded.
     if (message.type !== "taskError") {
-      task.resolve(message);
+      try {
+        task.resolve(message);
+      } catch (error) {
+        // An answer that the pool cannot read would leave the task and the queue waiting forever.
+        const failure = new Error(
+          `EdgeWorkerPool: the answer of task ${message.id} could not be read: ${String(error)}`,
+        );
+        task.reject(failure);
+        this.fail(failure);
+        return;
+      }
       if (this.queue.length > 0) this.dispatch();
     } else {
       task.reject(new Error(`EdgeWorkerPool: ${message.message}`));

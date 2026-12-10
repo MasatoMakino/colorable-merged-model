@@ -82,12 +82,14 @@ export class ColorableMergedView extends Group {
   }
 
   /**
-   * Merge the body now and the edges later.
+   * Merge the edges, and with a body pool also the body, after this method
+   * returns.
    *
-   * Without `bodyOption.edgeWorkerPool`, the body geometry is set when this
-   * method returns. With it, the body leaves the view, merges after the
-   * calling task ends, and returns to the view when a worker has computed its
-   * bounds. The edge leaves the view until its geometry is set, and returns
+   * Without `bodyOption.edgeWorkerPool`, or with
+   * `bodyOption.computeBoundsInWorker` false, the body geometry is set when
+   * this method returns. Otherwise, the body leaves the view, merges after
+   * the calling task ends, and returns to the view when a worker has computed
+   * its bounds. The edge leaves the view until its geometry is set, and returns
    * to the view when the promise resolves. Materials and color changes work
    * while the body and the edges are pending. The promise settles after both
    * the body and the edge merge settle. See BodyGeometryMerger.mergeDeferred
@@ -95,8 +97,8 @@ export class ColorableMergedView extends Group {
    */
   public async mergeWithDeferredEdges(): Promise<void> {
     this.assertNotPending();
-    // Both calls run before the first await, so the body merge without a
-    // pool sets the geometry synchronously.
+    // Both calls run before the first await, so a body merge that computes
+    // no bounds in the workers sets the geometry synchronously.
     const bodyMerged = this.body?.geometryMerger.mergeDeferred();
     const edgeMerged = this.edge?.geometryMerger.mergeDeferred();
     await settleAll([bodyMerged, edgeMerged]);

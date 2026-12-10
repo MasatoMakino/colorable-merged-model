@@ -28,7 +28,7 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   }
 
   /**
-   * True while a merge is generating geometries. add() and merge() reject
+   * True while a deferred merge has not set its geometry. add() and merge() reject
    * until it is false.
    */
   public get isMergePending(): boolean {

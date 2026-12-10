@@ -54,7 +54,7 @@ export interface EdgeWorkerReadyMessage {
   type: "ready";
 }
 
-/** The module failed to load, so no task of this worker can run. */
+/** The module failed to load, so no edge task of this worker can run. */
 export interface EdgeWorkerInitErrorMessage {
   type: "initError";
   message: string;

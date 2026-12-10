@@ -10,6 +10,7 @@ import { readPoolPosition } from "./readPoolPosition.js";
  * attribute that {@link readPoolPosition} rejects.
  */
 function readBoundsInput(geometry: BufferGeometry): Float32Array | null {
+  // computeBoundingBox() of three.js also reads the morph targets, which the worker does not.
   if (geometry.morphAttributes.position !== undefined) return null;
   if (geometry.getAttribute("position").count === 0) return null;
   return readPoolPosition(geometry);
@@ -31,8 +32,9 @@ export class BodyGeometryMerger extends GeometryMerger<ColorableMergedBodyParam>
    * the siblings when the promise resolves, unless the caller has added it
    * to another parent meanwhile.
    * Until the geometries merge, add() and merge() reject and
-   * `isMergePending` is true. When the merge fails or the pool rejects, the
-   * promise rejects and object3D stays detached.
+   * `isMergePending` is true. Without sources, object3D stays detached, as
+   * with {@link merge}. When the merge fails or the pool rejects, the promise
+   * rejects and object3D stays detached.
    *
    * A merged geometry with morph targets, or with a position attribute that
    * is normalized or not a Float32Array, returns without bounds, and three.js
