@@ -1,7 +1,9 @@
 import { computeBounds } from "./computeBounds.js";
 import { computeEdgesWasm, type EdgesWasmExports } from "./computeEdgesWasm.js";
+import { mergeSources } from "./mergeSources.js";
 import type {
   EdgeWorkerBoundsTaskMessage,
+  EdgeWorkerMergeTaskMessage,
   EdgeWorkerRequest,
   EdgeWorkerResponse,
   EdgeWorkerTaskMessage,
@@ -51,12 +53,30 @@ export class EdgeWorkerHandler {
       );
       return;
     }
+    // The bounds and the merge need no WASM module, so they do not wait for it to load.
     if (message.type === "bounds") {
-      // The bounds need no WASM module, so they do not wait for it to load.
       this.runBounds(message);
       return;
     }
+    if (message.type === "merge") {
+      this.runMerge(message);
+      return;
+    }
     void this.run(message);
+  }
+
+  private runMerge(task: EdgeWorkerMergeTaskMessage): void {
+    try {
+      const answer = mergeSources(task);
+      const arrays = [...answer.attributes, ...answer.morphTargets];
+      if (answer.index !== null) arrays.push(answer.index);
+      this.post(
+        answer,
+        arrays.map((array) => array.buffer as ArrayBuffer),
+      );
+    } catch (error) {
+      this.post({ type: "taskError", id: task.id, message: errorMessage(error) }, []);
+    }
   }
 
   private runBounds(task: EdgeWorkerBoundsTaskMessage): void {

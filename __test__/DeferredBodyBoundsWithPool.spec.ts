@@ -58,6 +58,28 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
     pool.terminate();
   });
 
+  test("the body geometry that a worker merges equals that of merge(), with the model index attribute, so both methods render the same body", async () => {
+    const pool = createPool();
+    const deferred = await createView(pool);
+    const synchronous = await createView(pool);
+    await deferred.mergeWithDeferredEdges();
+    await synchronous.merge();
+    const describe = (geometry: BufferGeometry) => ({
+      index: geometry.index?.array,
+      attributes: Object.entries(geometry.attributes).map(([name, attribute]) => [
+        name,
+        attribute.array,
+        attribute.itemSize,
+        attribute.normalized,
+      ]),
+    });
+
+    expect(describe(deferred.body?.geometry as BufferGeometry)).toEqual(
+      describe(synchronous.body?.geometry as BufferGeometry),
+    );
+    pool.terminate();
+  });
+
   test("the body leaves the view in the call and merges after the calling task, so the call does not hold the main thread for the merge and no render shows the body without bounds", async () => {
     const pool = createPool();
     const view = await createView(pool);
@@ -153,7 +175,13 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
   ])(
     "the body and the edge return to their places among the children when %s, because with sortObjects false the renderer draws the children in their order",
     async (_, edgeUsesPool) => {
-      const pool = createPool();
+      // The edges hold two workers while they wait for the slow module. The body merge runs in
+      // the third worker without the module, so the body returns first.
+      const pool = new EdgeWorkerPool({
+        workerUrl: "/lib/edgeWorker.js",
+        wasmUrl: "/slow/edges.wasm",
+        maxWorkers: 3,
+      });
       const view = new ColorableMergedView({
         bodyOption: { color: [1, 1, 1, 1], edgeWorkerPool: pool },
         edgeOption: {

@@ -139,7 +139,33 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
       this.object3D.parent?.remove(this.object3D);
       return false;
     }
-    const merged = BufferGeometryUtils.mergeGeometries(geometries);
+    return this.setMergedGeometry(BufferGeometryUtils.mergeGeometries(geometries));
+  }
+
+  /**
+   * Merges the converted geometries with `merge`, as {@link mergeSources}
+   * does with three.js. The merger settles, and releases the geometries, when
+   * the promise of `merge` settles. Set `mergePending` for the time before.
+   */
+  protected async mergeSourcesWith(
+    merge: (geometries: readonly BufferGeometry[]) => Promise<BufferGeometry | null>,
+  ): Promise<boolean> {
+    const geometries = this.geometries;
+    try {
+      if (geometries.length === 0) return this.applyMerge(geometries);
+      let merged: BufferGeometry | null;
+      try {
+        merged = await merge(geometries);
+      } finally {
+        this.markMerged();
+      }
+      return this.setMergedGeometry(merged);
+    } finally {
+      geometries.length = 0;
+    }
+  }
+
+  private setMergedGeometry(merged: BufferGeometry | null): true {
     if (merged == null) {
       this.object3D.parent?.remove(this.object3D);
       throw new Error(
