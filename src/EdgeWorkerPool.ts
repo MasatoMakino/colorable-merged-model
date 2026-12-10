@@ -78,8 +78,9 @@ export interface BoundsTaskOptions {
 
 export interface MergeTaskOptions {
   /**
-   * Also compute the bounds of the merged geometry, unless its position has
-   * morph targets, is normalized, or is not a Float32Array. Defaults to false.
+   * Also compute the bounds of the merged geometry. The geometry gets no
+   * bounds when its position is absent or empty, has morph targets, is
+   * normalized, or is not a Float32Array. Defaults to false.
    */
   computeBounds?: boolean;
   /**
@@ -97,7 +98,10 @@ interface PoolTask {
   /** The type of the message that answers the task, besides "taskError". */
   answerType: TaskAnswer["type"];
   cost: number;
-  /** Copies the arrays of the caller into a message, and lists the copies to transfer. */
+  /**
+   * Builds the message and lists the buffers to transfer. generate() and
+   * computeBounds() transfer copies, so the caller keeps its arrays.
+   */
   createMessage: (id: number) => { message: TaskMessage; transfer: Transferable[] };
   resolve: (answer: TaskAnswer) => void;
   reject: (reason: unknown) => void;
@@ -126,7 +130,8 @@ function defaultMaxWorkers(): number {
 
 /**
  * A bounded pool of workers that generate edges with a WASM module, and
- * compute the bounds of geometries.
+ * compute the bounds of geometries. {@link mergeGeometries} merges geometries
+ * on the main thread in short tasks and computes their bounds in a worker.
  *
  * Each worker owns one WASM instance, so the pool needs no SharedArrayBuffer
  * and no cross-origin isolation. The workers start at the first task. An idle
@@ -262,17 +267,19 @@ export class EdgeWorkerPool {
 
   /**
    * Resolves with the geometry that `mergeGeometries(geometries)` of three.js
-   * returns, or with null where it returns null. With `computeBounds`, the
-   * geometry has the bounds that `computeBoundingBox()` and
-   * `computeBoundingSphere()` of three.js give, except for an empty position.
+   * returns, or with null where it returns null, with the reason in the
+   * console as three.js gives it. With `computeBounds`, the geometry has the
+   * bounds that `computeBoundingBox()` and `computeBoundingSphere()` of
+   * three.js give, except in the cases that {@link MergeTaskOptions} lists.
    *
    * The checks of three.js run in the call. The merge runs on the main thread
    * after the calling task, split into short tasks, so keep the geometries
    * unchanged until the promise settles. A worker computes the bounds: the
    * pool transfers the merged position array to it without a copy, and the
    * worker transfers the array back. The bounds task does not wait for the
-   * WASM module, and runs before the edge tasks that wait for a worker.
-   * Failures and aborts work as in {@link generate}.
+   * WASM module, and runs before the edge tasks that wait for a worker. It
+   * waits for a worker that an edge task holds. A failure of the pool, or an
+   * abort of `options.signal`, rejects the merge, also before it starts.
    *
    * Rejects with a RangeError when `geometries` is empty.
    */
@@ -283,13 +290,15 @@ export class EdgeWorkerPool {
     if (geometries.length === 0) {
       throw new RangeError("EdgeWorkerPool: mergeGeometries() needs at least one geometry");
     }
-    const layout = readMergeLayout(geometries);
-    if (layout === null) return null;
     const { signal } = options;
-    const arrays = await mergeInTasks(geometries, layout, () => {
+    const checkpoint = () => {
       if (this.failure !== null) throw this.failure;
       signal?.throwIfAborted();
-    });
+    };
+    checkpoint();
+    const layout = readMergeLayout(geometries);
+    if (layout === null) return null;
+    const arrays = await mergeInTasks(geometries, layout, checkpoint);
     const boundsAttribute = options.computeBounds === true ? readBoundsAttribute(layout) : -1;
     let bounds: GeometryBoundsResult | null = null;
     if (boundsAttribute >= 0) {
@@ -309,6 +318,9 @@ export class EdgeWorkerPool {
             throw new Error(
               "the worker returned no position array; the worker file may come from another version of the library",
             );
+          }
+          if (answer.bounds === null && answer.position.length > 0) {
+            throw new Error("the worker returned no bounds for a non-empty position array");
           }
           return { bounds: toBoundsResult(answer.bounds), position: answer.position };
         },
@@ -441,14 +453,13 @@ export class EdgeWorkerPool {
   /** Returns false when the task rejected without reaching the worker. */
   private post(poolWorker: PoolWorker, task: PoolTask): boolean {
     try {
-      // Transfer copies, so the caller keeps its arrays.
       const { message, transfer } = task.createMessage(task.id);
       poolWorker.worker.postMessage(message, transfer);
       poolWorker.running = task;
       if (poolWorker.ready) this.startTimer(poolWorker);
       return true;
     } catch (error) {
-      // The copy can fail to allocate. The worker received nothing, so it stays usable.
+      // A copy for the message can fail to allocate. The worker received nothing, so it stays usable.
       this.idle.push(poolWorker);
       task.reject(error instanceof Error ? error : new Error(String(error)));
       return false;

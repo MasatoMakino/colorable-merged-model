@@ -64,7 +64,7 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
     const synchronous = await createView(pool);
     await deferred.mergeWithDeferredEdges();
     await synchronous.merge();
-    const describe = (geometry: BufferGeometry) => ({
+    const describeBody = (geometry: BufferGeometry) => ({
       index: geometry.index?.array,
       attributes: Object.entries(geometry.attributes).map(([name, attribute]) => [
         name,
@@ -74,8 +74,8 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
       ]),
     });
 
-    expect(describe(deferred.body?.geometry as BufferGeometry)).toEqual(
-      describe(synchronous.body?.geometry as BufferGeometry),
+    expect(describeBody(deferred.body?.geometry as BufferGeometry)).toEqual(
+      describeBody(synchronous.body?.geometry as BufferGeometry),
     );
     pool.terminate();
   });
@@ -100,7 +100,9 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
   test("merge() does not use the pool for the body, so it works without the worker files", async () => {
     const view = await createView(createPool("/lib/missing.js"));
 
-    await view.merge();
+    const merged = view.merge();
+    expect(view.body?.geometry.getAttribute("position")).toBeDefined();
+    await merged;
     expect(view.body?.parent).toBe(view);
     expect(view.body?.geometry.boundingSphere).toBeNull();
     expect(FakeEdgeWorker.instances).toHaveLength(0);
@@ -149,13 +151,16 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
     },
   );
 
-  test("when the pool rejects, the merge rejects and the body stays out of the view, with no fallback to the bounds of three.js", async () => {
+  test("when the pool rejects, the merge rejects and the body stays out of the view, with no fallback to the merge of three.js", async () => {
     const pool = createPool();
     pool.terminate();
     const view = await createView(pool);
 
     await expect(view.mergeWithDeferredEdges()).rejects.toThrow("EdgeWorkerPool");
     expect(view.body?.parent).toBeNull();
+    // The merger settles, so a retry does not merge the released sources into an empty body.
+    expect(view.body?.geometryMerger.isMergePending).toBe(false);
+    await expect(view.body?.geometryMerger.merge()).rejects.toThrow("has settled");
   });
 
   test("when the deferred body merge fails, the merge rejects and the body stays out of the view, so no render shows a body without a merged geometry", async () => {
@@ -166,6 +171,8 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
 
     await expect(view.mergeWithDeferredEdges()).rejects.toThrow("cannot be merged");
     expect(view.body?.parent).toBeNull();
+    expect(view.body?.geometryMerger.isMergePending).toBe(false);
+    await expect(view.body?.geometryMerger.merge()).rejects.toThrow("has settled");
     pool.terminate();
   });
 
@@ -175,8 +182,8 @@ describe("ColorableMergedView.mergeWithDeferredEdges with a body edgeWorkerPool"
   ])(
     "the body and the edge return to their places among the children when %s, because with sortObjects false the renderer draws the children in their order",
     async (_, edgeUsesPool) => {
-      // The edges hold two workers while they wait for the slow module. The bounds task of the
-      // body runs in the third worker without the module, so the body returns first.
+      // When the edge uses the pool, the edges hold two workers while they wait for the slow
+      // module. The bounds task of the body runs in the third worker, so the body returns first.
       const pool = new EdgeWorkerPool({
         workerUrl: "/lib/edgeWorker.js",
         wasmUrl: "/slow/edges.wasm",

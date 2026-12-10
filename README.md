@@ -317,15 +317,15 @@ const view = new ColorableMergedView({
 ```
 
 - The body leaves the view when `mergeWithDeferredEdges()` is called. After the calling task ends, the geometries of the body merge on the main thread in tasks short enough to keep the frames running, also for one large geometry. A worker then computes the bounds. The body geometry is not set when the method returns. The body returns to the view when a worker has computed its bounds. If you add the body to another parent meanwhile, it stays there.
-- The merged body geometry equals that of `merge()`.
+- The merged body geometry has the same index, attributes, and morph attributes as that of `merge()`.
 - The body and the edge return to their places among the children of the view, in whichever order they return. With `renderer.sortObjects` set to `false`, the renderer draws the children in this order.
 - When the body has no geometries to merge, it stays out of the view, as with `merge()`.
 - Until the body geometry merges, `view.body.geometryMerger.add()`, `view.body.geometryMerger.merge()`, `view.merge()`, and another `mergeWithDeferredEdges()` reject. `view.body.geometryMerger.isMergePending` is `true` during this time.
 - The body gets a `boundingBox` and a `boundingSphere` equal to those of `computeBoundingBox()` and `computeBoundingSphere()`.
-- A bounds task that waits for a worker runs before the edge tasks that wait, and does not wait for the WebAssembly module to load. It does not stop an edge task that a worker already runs.
+- A bounds task that waits for a worker runs before the edge tasks that wait, and does not wait for the WebAssembly module to load. It does not stop an edge task that a worker already runs, so with a shared pool it can wait for the edge tasks that hold the workers.
 - When the body merge fails or the pool rejects the task, `mergeWithDeferredEdges()` rejects and the body stays out of the view without a merged geometry.
 - A merged body with morph targets, or with a position attribute that is normalized or not a `Float32Array`, returns to the view without bounds, and three.js computes them on the first render.
-- `merge()` does not use the pool. To merge the body before `mergeWithDeferredEdges()` returns and let three.js compute its bounds on the first render, set `computeBoundsInWorker: false` in `bodyOption`.
+- `merge()` does not use the pool. To merge the body in one task before `mergeWithDeferredEdges()` returns and let three.js compute its bounds on the first render, set `computeBoundsInWorker: false` in `bodyOption`.
 
 The first render still uploads the merged geometries to the GPU.
 

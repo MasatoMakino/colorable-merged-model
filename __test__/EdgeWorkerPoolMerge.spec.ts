@@ -246,18 +246,111 @@ describe("EdgeWorkerPool.mergeGeometries", () => {
       const pool = createPool();
 
       expect(mergeGeometries(create())).toBeNull();
+      const logged = vi.mocked(console.error).mock.calls.length;
       await expect(pool.mergeGeometries(create())).resolves.toBeNull();
+      // The reason in the console is the only clue to which geometry and attribute differ.
+      expect(String(vi.mocked(console.error).mock.calls[logged]?.[0])).toContain(
+        "EdgeWorkerPool: mergeGeometries() failed",
+      );
       pool.terminate();
     },
   );
 
-  test("an abort stops the merge between its tasks and rejects with the reason, so a cancelled view does not keep the main thread busy", async () => {
-    const pool = createPool();
-    const controller = new AbortController();
-    const merged = pool.mergeGeometries([box(), box()], { signal: controller.signal });
-    controller.abort(new Error("cancelled"));
+  /** Counts the tasks that run until it stops, so a test can see whether the merge yields. */
+  const countTasks = () => {
+    const counter = { tasks: 0, running: true };
+    const tick = () => {
+      if (!counter.running) return;
+      counter.tasks++;
+      setTimeout(tick, 0);
+    };
+    setTimeout(tick, 0);
+    return counter;
+  };
 
-    await expect(merged).rejects.toThrow("cancelled");
+  // Discard condition: technical. The input exceeds the cost of one task of the merge
+  // (TASK_BUDGET in src/merger/mergeGeometriesInTasks.ts). Enlarge the input if the budget grows.
+  test("a geometry of millions of elements merges over several tasks, so the merge does not block rendering or input", async () => {
+    const pool = createPool();
+    const counter = countTasks();
+    await pool.mergeGeometries([largeIndexed()]);
+    counter.running = false;
+
+    expect(counter.tasks).toBeGreaterThanOrEqual(3);
     pool.terminate();
   });
+
+  test.each<[string, (pool: EdgeWorkerPool, controller: AbortController) => void, string]>([
+    ["an abort", (_, controller) => controller.abort(new Error("cancelled")), "cancelled"],
+    ["a terminated pool", (pool) => pool.terminate(), "terminated"],
+  ])(
+    "%s during the merge rejects at the next task, so a cancelled view does not keep the main thread busy",
+    async (_, stop, message) => {
+      const pool = createPool();
+      const controller = new AbortController();
+      const merged = pool.mergeGeometries([largeIndexed()], { signal: controller.signal });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      stop(pool, controller);
+      const counter = countTasks();
+
+      await expect(merged).rejects.toThrow(message);
+      counter.running = false;
+      expect(counter.tasks).toBeLessThanOrEqual(1);
+      pool.terminate();
+    },
+  );
+
+  test.each<[string, () => BufferGeometry[]]>([
+    [
+      "two geometries",
+      () => [new SphereGeometry(1, 48, 24), new TorusKnotGeometry(1, 0.3, 64, 12)],
+    ],
+    ["one geometry", () => [new SphereGeometry(1, 48, 24)]],
+  ])(
+    "the sources of %s keep their arrays, so a geometry that the edge merger shares still generates edges",
+    async (_, create) => {
+      const pool = createPool();
+      const geometries = create();
+      const before = geometries.map((geometry) => describeGeometry(geometry.clone()));
+      await pool.mergeGeometries(geometries, { computeBounds: true });
+
+      expect(geometries.map(describeGeometry)).toEqual(before);
+      pool.terminate();
+    },
+  );
+
+  const positionLast = (offset: number): BufferGeometry => {
+    const source = new BoxGeometry(1, 1, 1).translate(offset, 0, 0);
+    const geometry = new BufferGeometry();
+    geometry.setIndex(source.getIndex());
+    geometry.setAttribute("normal", source.getAttribute("normal"));
+    geometry.setAttribute("position", source.getAttribute("position"));
+    return geometry;
+  };
+  test.each<[string, () => BufferGeometry[]]>([
+    [
+      "indexed geometries",
+      () => [
+        new SphereGeometry(1, 48, 24),
+        new TorusKnotGeometry(1, 0.3, 64, 12).translate(3, 0, 0),
+      ],
+    ],
+    ["a position after another attribute", () => [positionLast(0), positionLast(3)]],
+  ])(
+    "with computeBounds, the geometry of %s equals that of three.js and has its bounds, because three.js draws transparent objects in the order of the sphere center",
+    async (_, create) => {
+      const pool = createPool();
+      const merged = (await pool.mergeGeometries(create(), {
+        computeBounds: true,
+      })) as BufferGeometry;
+      const expected = mergeGeometries(create()) as BufferGeometry;
+      expected.computeBoundingBox();
+      expected.computeBoundingSphere();
+
+      expect(describeGeometry(merged)).toEqual(describeGeometry(expected));
+      expect(merged.boundingBox).toEqual(expected.boundingBox);
+      expect(merged.boundingSphere).toEqual(expected.boundingSphere);
+      pool.terminate();
+    },
+  );
 });

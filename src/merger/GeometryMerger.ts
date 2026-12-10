@@ -145,7 +145,8 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
   /**
    * Merges the converted geometries with `merge`, as {@link mergeSources}
    * does with three.js. The merger settles, and releases the geometries, when
-   * the promise of `merge` settles. Set `mergePending` for the time before.
+   * the promise of `merge` settles. The caller sets `mergePending` until then.
+   * A rejection of `merge` propagates and leaves object3D where it is.
    */
   protected async mergeSourcesWith(
     merge: (geometries: readonly BufferGeometry[]) => Promise<BufferGeometry | null>,

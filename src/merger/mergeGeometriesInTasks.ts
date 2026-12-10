@@ -30,7 +30,7 @@ interface AttributeLayout {
 }
 
 interface MorphTargetLayout extends AttributeLayout {
-  /** The position of the target in the morph attribute. */
+  /** The index of the target in the morph attribute. */
   target: number;
 }
 
@@ -43,6 +43,12 @@ export interface MergeLayout {
   morphTargetsRelative: boolean;
   attributes: AttributeLayout[];
   morphTargets: MorphTargetLayout[];
+}
+
+/** Logs the reason, as `mergeGeometries()` of three.js does before it returns null. */
+function incompatible(reason: string): null {
+  console.error(`EdgeWorkerPool: mergeGeometries() failed: ${reason}.`);
+  return null;
 }
 
 /** The checks of `mergeAttributes()` of three.js. */
@@ -62,7 +68,9 @@ function readAttributeLayout(name: string, attributes: SourceAttribute[]): Attri
       attribute.normalized !== layout.normalized ||
       (attribute as { gpuType?: number }).gpuType !== layout.gpuType
     ) {
-      return null;
+      return incompatible(
+        `the "${name}" attributes need the same array type, itemSize, normalized, and gpuType`,
+      );
     }
   }
   return layout;
@@ -71,7 +79,7 @@ function readAttributeLayout(name: string, attributes: SourceAttribute[]): Attri
 /**
  * Returns the layout of the merge, or null where `mergeGeometries()` of
  * three.js returns null: the geometries have incompatible attributes, morph
- * attributes, or index usage. The checks run in the order of three.js.
+ * attributes, or index usage. Logs the reason as three.js does.
  */
 export function readMergeLayout(geometries: readonly BufferGeometry[]): MergeLayout | null {
   const first = geometries[0];
@@ -83,29 +91,41 @@ export function readMergeLayout(geometries: readonly BufferGeometry[]): MergeLay
   const morphAttributes = new Map<string, SourceAttribute[][]>();
   const morphTargetsRelative = first.morphTargetsRelative;
 
-  for (const geometry of geometries) {
-    if (indexed !== (geometry.index !== null)) return null;
+  for (const [i, geometry] of geometries.entries()) {
+    const at = `the geometry at index ${i}`;
+    if (indexed !== (geometry.index !== null)) {
+      return incompatible(`${at} needs an index as the first geometry has, or none`);
+    }
     let attributesCount = 0;
     for (const name of Object.keys(geometry.attributes)) {
-      if (!attributesUsed.has(name)) return null;
+      if (!attributesUsed.has(name)) {
+        return incompatible(`${at} has the "${name}" attribute, which the first geometry has not`);
+      }
       const list = attributes.get(name) ?? [];
       list.push(geometry.attributes[name]);
       attributes.set(name, list);
       attributesCount++;
     }
-    if (attributesCount !== attributesUsed.size) return null;
-    if (morphTargetsRelative !== geometry.morphTargetsRelative) return null;
+    if (attributesCount !== attributesUsed.size) {
+      return incompatible(`${at} needs the attributes of the first geometry`);
+    }
+    if (morphTargetsRelative !== geometry.morphTargetsRelative) {
+      return incompatible(`${at} needs the morphTargetsRelative of the first geometry`);
+    }
     let morphAttributesCount = 0;
     for (const name of Object.keys(geometry.morphAttributes)) {
-      if (!morphAttributesUsed.has(name)) return null;
       const targets = (geometry.morphAttributes as MorphAttributeMap)[name];
-      if (targets.length !== firstMorphAttributes[name].length) return null;
+      if (!morphAttributesUsed.has(name) || targets.length !== firstMorphAttributes[name].length) {
+        return incompatible(`${at} needs the "${name}" morph targets of the first geometry`);
+      }
       const list = morphAttributes.get(name) ?? [];
       list.push(targets);
       morphAttributes.set(name, list);
       morphAttributesCount++;
     }
-    if (morphAttributesCount !== morphAttributesUsed.size) return null;
+    if (morphAttributesCount !== morphAttributesUsed.size) {
+      return incompatible(`${at} needs the morph attributes of the first geometry`);
+    }
   }
 
   const layout: MergeLayout = {
@@ -133,7 +153,7 @@ export function readMergeLayout(geometries: readonly BufferGeometry[]): MergeLay
 }
 
 /**
- * Returns the position of the attribute whose bounds a worker can compute:
+ * Returns the index in `layout.attributes` of the position attribute whose bounds a worker can compute:
  * a position of a Float32Array that is not normalized, without morph targets.
  * Returns -1 otherwise, for which three.js computes the bounds.
  */
@@ -153,7 +173,7 @@ export interface MergedArrays {
   morphTargets: AttributeArray[];
 }
 
-/** The array elements that one task copies: 16 MB of a Float32Array, about 12 ms in Chrome. */
+/** The cost of one task, in elements of a plain copy: 16 MB of a Float32Array, well below a long task of 50 ms. */
 const TASK_BUDGET = 1 << 22;
 /** The cost of an element of the index loop, against an element of a plain copy. */
 const INDEX_COST = 2;
@@ -163,8 +183,8 @@ const ACCESSOR_COST = 8;
 const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /**
- * Splits the copies into tasks of at most TASK_BUDGET, so no task of the
- * main thread is long, also for one large geometry.
+ * Splits the copies into tasks of at most TASK_BUDGET, also inside one large
+ * geometry. The allocation of the merged arrays runs in a task of its own.
  */
 class TaskBudget {
   private spent = TASK_BUDGET;
