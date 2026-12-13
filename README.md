@@ -379,7 +379,7 @@ Each `GeometryMerger` accepts one merge. When `merge()` settles, the merger drop
 
 - Geometry Merging: Always call `view.merge()` or `view.mergeWithDeferredEdges()` after adding all geometries and before applying materials
 - Batch Operations: Add multiple geometries in parallel using `Promise.all()` for better performance
-- Memory Management: Dispose of geometries after merging if they're no longer needed
+- Memory Management: Dispose of geometries after merging if they're no longer needed (see [Geometry Ownership](#geometry-ownership))
 
 ## Browser Support
 
