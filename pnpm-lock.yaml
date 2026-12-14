@@ -191,7 +191,7 @@ importers:
         version: 0.1.4(@types/node@26.6.11)(typescript@7.0.2)
       '@masatomakino/tweenable-color':
         specifier: ^0.4.0
-        version: 0.4.0(@tweenjs/tween.js@25.0.0)
+        version: 0.4.1(@tweenjs/tween.js@25.0.0)
       '@tweenjs/tween.js':
         specifier: 25.0.0
         version: 25.0.0
@@ -299,8 +299,8 @@ packages:
     engines: {node: '>=22.0.0'}
     hasBin: true
 
-  '@masatomakino/tweenable-color@0.4.0':
-    resolution: {integrity: sha512-BSvyXjJCXWUrBCQJKGKyBYjkHtP3c48jRUdS+MjHkSZrpvDH1bFpbgN2jZAVCT4qAQxyLAsBkjFcflkUVt6XBQ==}
+  '@masatomakino/tweenable-color@0.4.1':
+    resolution: {integrity: sha512-y+BUShw2l+7/XfBWY0BhSHXP1fIXRoJWFO7xHXjEwiQyFh7YEzxJDLVilHBa2T4D1m3YwBVe0/RkDlMVjtOMRg==}
     peerDependencies:
       '@tweenjs/tween.js': 21.0.0 - 25.x.x
 
@@ -1752,7 +1752,7 @@ snapshots:
       - vue-tsc
       - yaml
 
-  '@masatomakino/tweenable-color@0.4.0(@tweenjs/tween.js@25.0.0)':
+  '@masatomakino/tweenable-color@0.4.1(@tweenjs/tween.js@25.0.0)':
     dependencies:
       '@tweenjs/tween.js': 25.0.0
       color: 5.0.3
