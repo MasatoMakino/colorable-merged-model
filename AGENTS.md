@@ -30,7 +30,7 @@ Each git worktree has its own DevContainer. In a new worktree, run `devcontainer
 
 ## Testing
 
-To run one test file, run `devcontainer exec --workspace-folder . pnpm exec vitest run __test__/SpecificTest.spec.ts`.
+To run one test file, run `devcontainer exec --workspace-folder . pnpm exec vp test --run __test__/SpecificTest.spec.ts`.
 
 ## Demo Development
 
