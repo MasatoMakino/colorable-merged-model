@@ -18,14 +18,10 @@ updates:
       interval: "daily"
     cooldown:
       default-days: 7
-    groups:
-      # vite-plus pins vitest and its sub-packages to exact versions.
-      vite-plus:
-        patterns:
-          - "vite-plus"
-          - "@voidzero-dev/*"
-          - "vitest"
-          - "@vitest/*"
+    ignore:
+      # The version must equal the vitest version that vite-plus pins. When a vite-plus update
+      # changes that version, the coverage run fails and names the version to set in the catalog.
+      - dependency-name: "@vitest/coverage-istanbul"
 
   - package-ecosystem: "docker"
     directory: "/.devcontainer"

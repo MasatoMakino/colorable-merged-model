@@ -56,8 +56,7 @@
     "lil-gui": "^0.21.0",
     "three": "^0.187.0",
     "typescript": "^7.0.2",
-    "vite-plus": "catalog:",
-    "vitest": "catalog:"
+    "vite-plus": "catalog:"
   },
   "peerDependencies": {
     "@masatomakino/tweenable-color": "0.1.0 - 0.4.x",
