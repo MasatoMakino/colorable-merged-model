@@ -10,11 +10,13 @@ import type { EdgeWorkerPool } from "../EdgeWorkerPool.js";
 import {
   type ColorableMergedEdgeParam,
   FastEdgesGeometry,
+  type IColorableMergedEdge,
   readGeometryCount,
   type TweenableColorMap,
 } from "../index.js";
 import { detachFromParent } from "./detachFromParent.js";
 import { GeometryMerger } from "./GeometryMerger.js";
+import { MainThreadSlices } from "./MainThreadSlices.js";
 import { readPoolPosition } from "./readPoolPosition.js";
 
 interface EdgeSource {
@@ -27,9 +29,6 @@ interface MainThreadSource {
   resolve: (edges: BufferGeometry) => void;
   reject: (error: unknown) => void;
 }
-
-/** Leaves the rest of a 60 Hz frame to rendering. */
-const MAIN_THREAD_SLICE_MS = 8;
 
 interface PoolInput {
   position: Float32Array;
@@ -66,6 +65,19 @@ function readPoolInput(geometry: BufferGeometry): PoolInput | null {
  */
 export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam> {
   private readonly sources: EdgeSource[] = [];
+
+  /**
+   * @throws Error if `option.edgeWorkerPool` is set and `option.useFastEdgesGeometry` is not true.
+   */
+  constructor(object3D: IColorableMergedEdge, option: ColorableMergedEdgeParam) {
+    if (option.edgeWorkerPool !== undefined && option.useFastEdgesGeometry !== true) {
+      throw new Error(
+        "ColorableMergedEdge: edgeWorkerPool generates the output of FastEdgesGeometry, so it needs useFastEdgesGeometry: true",
+      );
+    }
+    option.edgeDetail = option.edgeDetail ?? 7;
+    super(object3D, option);
+  }
 
   /**
    * Rejects a geometry without a position attribute here, so that one bad
@@ -121,7 +133,7 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
   }
 
   /**
-   * applyMerge() runs before the pending flag clears, so no add() or merge()
+   * The merger settles before the pending flag clears, so no add() or merge()
    * slips in between the generation and the settled state.
    */
   private async mergeEdgesWhilePending(deferred: boolean): Promise<boolean> {
@@ -136,19 +148,29 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
         : await Promise.all(
             this.sources.map((source) => this.toMergeSource(source.geometry, source.uniformIndex)),
           );
-      const merged = this.applyMerge(edges);
+      const merged =
+        deferred && edges.length > 0
+          ? this.setMergedGeometry(await this.mergeGeometriesDeferred(edges))
+          : this.applyMerge(edges);
       if (merged && deferred && this.computesBounds()) {
         this.setMergedBounds(edges);
       }
       return merged;
     } catch (error) {
       this.object3D.parent?.remove(this.object3D);
-      this.markMerged();
       throw error;
     } finally {
+      this.markMerged();
       this.sources.length = 0;
       this.mergePending = false;
     }
+  }
+
+  /** Merges the edges of a deferred merge. An override can yield to other tasks. */
+  protected async mergeGeometriesDeferred(
+    geometries: BufferGeometry[],
+  ): Promise<BufferGeometry | null> {
+    return this.mergeGeometries(geometries);
   }
 
   private computesBounds(): boolean {
@@ -209,16 +231,9 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
   }
 
   private async convertInSlices(entries: MainThreadSource[], signal: AbortSignal): Promise<void> {
-    const channel = new MessageChannel();
-    // A message task, unlike a nested setTimeout, is not clamped to 4 ms.
-    const nextTask = () =>
-      new Promise<void>((resolve) => {
-        channel.port1.onmessage = () => resolve();
-        channel.port2.postMessage(null);
-      });
+    const slices = new MainThreadSlices();
     try {
-      await nextTask();
-      let sliceStart = performance.now();
+      await slices.nextSlice();
       for (const [i, entry] of entries.entries()) {
         if (signal.aborted) return;
         try {
@@ -232,13 +247,10 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
           for (const rest of entries.slice(i)) rest.reject(error);
           return;
         }
-        if (performance.now() - sliceStart >= MAIN_THREAD_SLICE_MS) {
-          await nextTask();
-          sliceStart = performance.now();
-        }
+        if (slices.isSliceOver) await slices.nextSlice();
       }
     } finally {
-      channel.port1.close();
+      slices.close();
     }
   }
 

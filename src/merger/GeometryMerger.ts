@@ -3,9 +3,9 @@ import * as BufferGeometryUtils from "three/examples/jsm/utils/BufferGeometryUti
 import {
   type ColorableMergedBody,
   type ColorableMergedBodyParam,
-  type ColorableMergedEdge,
   type ColorableMergedEdgeParam,
   ColorableMergedView,
+  type IColorableMergedEdge,
   readGeometryCount,
   type TweenableColorMap,
 } from "../index.js";
@@ -16,13 +16,13 @@ import {
  * マージされたジオメトリは、コンストラクタで渡されたObject3Dに返される。
  */
 export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableMergedEdgeParam> {
-  readonly object3D: ColorableMergedBody | ColorableMergedEdge;
+  readonly object3D: ColorableMergedBody | IColorableMergedEdge;
   readonly option: Option;
   private readonly geometries: BufferGeometry[] = [];
   private isMerged = false;
   protected mergePending = false;
 
-  constructor(object3D: ColorableMergedBody | ColorableMergedEdge, option: Option) {
+  constructor(object3D: ColorableMergedBody | IColorableMergedEdge, option: Option) {
     this.object3D = object3D;
     this.option = option;
   }
@@ -139,7 +139,11 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
       this.object3D.parent?.remove(this.object3D);
       return false;
     }
-    return this.setMergedGeometry(BufferGeometryUtils.mergeGeometries(geometries));
+    return this.setMergedGeometry(this.mergeGeometries(geometries));
+  }
+
+  protected mergeGeometries(geometries: BufferGeometry[]): BufferGeometry | null {
+    return BufferGeometryUtils.mergeGeometries(geometries);
   }
 
   /**
@@ -166,7 +170,8 @@ export class GeometryMerger<Option extends ColorableMergedBodyParam | ColorableM
     }
   }
 
-  private setMergedGeometry(merged: BufferGeometry | null): true {
+  /** Throws, and removes object3D from its parent, when `merged` is null. */
+  protected setMergedGeometry(merged: BufferGeometry | null): true {
     if (merged == null) {
       this.object3D.parent?.remove(this.object3D);
       throw new Error(
