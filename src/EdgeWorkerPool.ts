@@ -238,31 +238,18 @@ export class EdgeWorkerPool {
   /**
    * Resolves with the values that `computeBoundingBox()` and
    * `computeBoundingSphere()` of three.js give for a geometry with this
-   * position array, or with null when the array is empty.
+   * position array, or with null when the array has less than one vertex.
    *
    * The task does not wait for the WASM module. A batch runs its bounds tasks
    * before its edge tasks. Failures, aborts, and the copy of the array work as
    * in {@link generate}.
    */
-  computeBounds(
+  async computeBounds(
     position: Float32Array,
     options: BoundsTaskOptions = {},
   ): Promise<GeometryBoundsResult | null> {
-    return this.enqueue(
-      {
-        answerType: "boundsDone",
-        cost: position.length / 3,
-        createMessage: (id) => {
-          const positionCopy = position.slice();
-          return {
-            message: { type: "bounds", id, position: positionCopy },
-            transfer: [positionCopy.buffer],
-          };
-        },
-      },
-      options.signal,
-      (answer: EdgeWorkerBoundsDoneMessage) => toBoundsResult(answer.bounds),
-    );
+    const { bounds } = await this.enqueueBounds(position, () => position.slice(), options.signal);
+    return bounds;
   }
 
   /**
@@ -303,28 +290,7 @@ export class EdgeWorkerPool {
     let bounds: GeometryBoundsResult | null = null;
     if (boundsAttribute >= 0) {
       const position = arrays.attributes[boundsAttribute] as Float32Array;
-      const answer = await this.enqueue(
-        {
-          answerType: "boundsDone",
-          cost: position.length / 3,
-          createMessage: (id) => ({
-            message: { type: "bounds", id, position, returnPosition: true },
-            transfer: [position.buffer as ArrayBuffer],
-          }),
-        },
-        signal,
-        (answer: EdgeWorkerBoundsDoneMessage) => {
-          if (answer.position === undefined) {
-            throw new Error(
-              "the worker returned no position array; the worker file may come from another version of the library",
-            );
-          }
-          if (answer.bounds === null && answer.position.length > 0) {
-            throw new Error("the worker returned no bounds for a non-empty position array");
-          }
-          return { bounds: toBoundsResult(answer.bounds), position: answer.position };
-        },
-      );
+      const answer = await this.enqueueBounds(position, () => position, signal);
       arrays.attributes[boundsAttribute] = answer.position;
       bounds = answer.bounds;
     }
@@ -334,6 +300,39 @@ export class EdgeWorkerPool {
       merged.boundingSphere = bounds.boundingSphere;
     }
     return merged;
+  }
+
+  /** `toSend` returns the array to transfer when the pool posts the task. The worker transfers it back. */
+  private enqueueBounds(
+    position: Float32Array,
+    toSend: () => Float32Array,
+    signal: AbortSignal | undefined,
+  ): Promise<{ bounds: GeometryBoundsResult | null; position: Float32Array }> {
+    return this.enqueue(
+      {
+        answerType: "boundsDone",
+        cost: position.length / 3,
+        createMessage: (id) => {
+          const sent = toSend();
+          return {
+            message: { type: "bounds", id, position: sent },
+            transfer: [sent.buffer as ArrayBuffer],
+          };
+        },
+      },
+      signal,
+      (answer: EdgeWorkerBoundsDoneMessage) => {
+        if (answer.position === undefined) {
+          throw new Error(
+            "the worker returned no position array; the worker file may come from another version of the library",
+          );
+        }
+        if (answer.bounds === null && answer.position.length >= 3) {
+          throw new Error("the worker returned no bounds for a position array with a vertex");
+        }
+        return { bounds: toBoundsResult(answer.bounds), position: answer.position };
+      },
+    );
   }
 
   private enqueue<A extends TaskAnswer, T>(

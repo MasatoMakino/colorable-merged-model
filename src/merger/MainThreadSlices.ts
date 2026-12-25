@@ -23,3 +23,30 @@ export class MainThreadSlices {
     this.channel.port1.close();
   }
 }
+
+/**
+ * Runs a generator in short tasks, after the calling task. The generator
+ * yields where it can pause. `checkpoint` runs at the start of each task, and
+ * stops the run when it throws.
+ */
+export async function runInSlices<T>(
+  steps: Generator<void, T>,
+  checkpoint?: () => void,
+): Promise<T> {
+  const slices = new MainThreadSlices();
+  const nextTask = async () => {
+    await slices.nextSlice();
+    checkpoint?.();
+  };
+  try {
+    await nextTask();
+    let step = steps.next();
+    while (!step.done) {
+      if (slices.isSliceOver) await nextTask();
+      step = steps.next();
+    }
+    return step.value;
+  } finally {
+    slices.close();
+  }
+}

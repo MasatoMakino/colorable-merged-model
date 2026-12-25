@@ -5,9 +5,10 @@ import {
   Raycaster,
   Scene,
   SphereGeometry,
+  TorusKnotGeometry,
   Vector3,
 } from "three";
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import {
   ColorableMergedEdge,
   type ColorableMergedEdgeClass,
@@ -18,6 +19,7 @@ import {
 } from "../src/index.js";
 import { ColorableMergedAnalyticEdge } from "../src/webgpu/index.js";
 import type { SegmentTextureGeometry } from "../src/webgpu/SegmentTextureGeometry.js";
+import { FakeEdgeWorker, installFakeEdgeWorker } from "./FakeEdgeWorker.js";
 
 const createRowOfBoxes = (count: number): BufferGeometry[] =>
   Array.from({ length: count }, (_, i) => new BoxGeometry(1, 1, 1).translate(i * 2, 0, 0));
@@ -31,11 +33,12 @@ const createView = async <Edge extends IColorableMergedEdge>(
   edgeClass: ColorableMergedEdgeClass<Edge>,
   { body = [], edge }: ViewSources,
   method: "merge" | "mergeWithDeferredEdges" = "merge",
+  edgeWorkerPool?: EdgeWorkerPool,
 ) => {
   const color: [number, number, number, number] = [1, 1, 1, 1];
   const view = new ColorableMergedView({
     bodyOption: body.length > 0 ? { color } : undefined,
-    edgeOption: { color, useFastEdgesGeometry: true },
+    edgeOption: { color, useFastEdgesGeometry: true, edgeWorkerPool },
     edgeClass,
   });
   const colors = new TweenableColorMap("colors");
@@ -63,6 +66,10 @@ const countDrawnChunks = (edge: ColorableMergedAnalyticEdge, camera: Perspective
 };
 
 describe("ColorableMergedAnalyticEdge", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("is the edge of a view that takes it as edgeClass, and the default stays ColorableMergedEdge, so each view selects how its lines are drawn", async () => {
     const { view, edge } = await createView(ColorableMergedAnalyticEdge, {
       edge: createRowOfBoxes(1),
@@ -111,6 +118,32 @@ describe("ColorableMergedAnalyticEdge", () => {
     expect(deferred.parent).toBe(view);
     expect(texels(deferred)).toStrictEqual(texels(merged));
     expect(geometryOf(deferred).boundingBox).toStrictEqual(geometryOf(merged).boundingBox);
+  });
+
+  it("with an edgeWorkerPool, mergeWithDeferredEdges() gives the segments and the bounds of merge(), so the pool changes neither the lines nor their draw order", async () => {
+    installFakeEdgeWorker();
+    const pool = new EdgeWorkerPool({
+      workerUrl: "/lib/edgeWorker.js",
+      wasmUrl: "/lib/edges.wasm",
+    });
+    const sources = {
+      edge: [new TorusKnotGeometry(1, 0.3, 64, 12).translate(5, 0, 0), ...createRowOfBoxes(2)],
+    };
+    const { edge: merged } = await createView(ColorableMergedAnalyticEdge, sources);
+    const { edge: deferred } = await createView(
+      ColorableMergedAnalyticEdge,
+      sources,
+      "mergeWithDeferredEdges",
+      pool,
+    );
+    pool.terminate();
+    expect(FakeEdgeWorker.instances).not.toHaveLength(0);
+    const describeGeometry = (edge: ColorableMergedAnalyticEdge) => ({
+      texels: geometryOf(edge).segmentTexture.image.data,
+      boundingBox: geometryOf(edge).boundingBox,
+      boundingSphere: geometryOf(edge).boundingSphere,
+    });
+    expect(describeGeometry(deferred)).toStrictEqual(describeGeometry(merged));
   });
 
   // Discard condition: the texture and the draw call are larger than the segments. Remove this test

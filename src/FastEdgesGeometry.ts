@@ -1,4 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, MathUtils } from "three";
+import { hasPlainValues } from "./plainAttribute.js";
 
 /**
  * Maximum indexCount / positionCount for which the shared scratch arena is
@@ -87,10 +88,9 @@ export class FastEdgesGeometry extends BufferGeometry {
     // Interleaved or normalized attributes cannot be read through .array
     // directly; materialize a packed copy once and share the hot loop.
     let position: ArrayLike<number>;
-    const isInterleaved =
-      (positionAttr as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute ===
-      true;
-    if (isInterleaved || positionAttr.normalized) {
+    if (hasPlainValues(positionAttr)) {
+      position = positionAttr.array;
+    } else {
       const packed = new Float64Array(positionCount * 3);
       for (let v = 0; v < positionCount; v++) {
         packed[v * 3] = positionAttr.getX(v);
@@ -98,8 +98,6 @@ export class FastEdgesGeometry extends BufferGeometry {
         packed[v * 3 + 2] = positionAttr.getZ(v);
       }
       position = packed;
-    } else {
-      position = positionAttr.array;
     }
 
     // --- Acquire working buffers (arena below the gate, fresh above) ------

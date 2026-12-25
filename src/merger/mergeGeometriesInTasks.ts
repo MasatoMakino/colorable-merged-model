@@ -4,7 +4,9 @@ import {
   type InterleavedBufferAttribute,
   type TypedArray,
 } from "three";
-import { MainThreadSlices } from "./MainThreadSlices.js";
+import { hasPlainValues, isInterleaved } from "../plainAttribute.js";
+import { runInSlices } from "./MainThreadSlices.js";
+
 /** A typed array of an attribute, as BufferAttribute accepts. */
 export type AttributeArray =
   | Int8Array
@@ -196,7 +198,7 @@ function* writeAttribute(
   attribute: SourceAttribute,
   layout: AttributeLayout,
 ): Generator<void> {
-  if (!(attribute as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute) {
+  if (!isInterleaved(attribute)) {
     const source = attribute.array as AttributeArray;
     const piece = pieceLength(1);
     for (let start = 0; start < source.length; start += piece) {
@@ -274,10 +276,7 @@ function* writeMergedArrays(
     }
     if (index === null) continue;
     const source = geometry.index as BufferAttribute;
-    const plain =
-      !(source as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute &&
-      source.itemSize === 1 &&
-      !source.normalized;
+    const plain = hasPlainValues(source) && source.itemSize === 1;
     const piece = pieceLength(plain ? INDEX_COST : ACCESSOR_COST);
     const array = source.array;
     for (let start = 0; start < source.count; start += piece) {
@@ -304,28 +303,12 @@ function* writeMergedArrays(
  * gives, on the main thread in short tasks after the calling task. `checkpoint`
  * runs at the start of each task, and stops the merge when it throws.
  */
-export async function mergeInTasks(
+export function mergeInTasks(
   geometries: readonly BufferGeometry[],
   layout: MergeLayout,
   checkpoint: () => void,
 ): Promise<MergedArrays> {
-  const slices = new MainThreadSlices();
-  const nextTask = async () => {
-    await slices.nextSlice();
-    checkpoint();
-  };
-  try {
-    await nextTask();
-    const writer = writeMergedArrays(geometries, layout);
-    let step = writer.next();
-    while (!step.done) {
-      if (slices.isSliceOver) await nextTask();
-      step = writer.next();
-    }
-    return step.value;
-  } finally {
-    slices.close();
-  }
+  return runInSlices(writeMergedArrays(geometries, layout), checkpoint);
 }
 
 function toAttribute(array: AttributeArray, layout: AttributeLayout): BufferAttribute {

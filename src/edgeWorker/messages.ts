@@ -14,13 +14,11 @@ export interface EdgeWorkerTaskMessage {
   computeBounds: boolean;
 }
 
-/** Computes the bounds of a position array, without generating edges. */
+/** Computes the bounds of a position array, without generating edges. The answer transfers the array back. */
 export interface EdgeWorkerBoundsTaskMessage {
   type: "bounds";
   id: number;
   position: Float32Array;
-  /** Transfer the position array back with the answer. */
-  returnPosition?: boolean;
 }
 
 export type EdgeWorkerRequest =
@@ -47,10 +45,10 @@ export interface EdgeWorkerDoneMessage {
 export interface EdgeWorkerBoundsDoneMessage {
   type: "boundsDone";
   id: number;
-  /** Null when the position array is empty. */
+  /** Null when the position array has less than one vertex. */
   bounds: GeometryBounds | null;
-  /** The position array of the task, when the task asked for it. */
-  position?: Float32Array;
+  /** The position array of the task. */
+  position: Float32Array;
 }
 
 /** The module loaded. The run time of a task counts from this message or from the post of the task, whichever is later. */

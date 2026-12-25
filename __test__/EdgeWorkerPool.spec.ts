@@ -88,6 +88,16 @@ describe("EdgeWorkerPool", () => {
     pool.terminate();
   });
 
+  it.each([0, 2])(
+    "computeBounds() of %i elements, less than one vertex, resolves with null, so one bad array does not stop the pool for its other users",
+    async (length) => {
+      const pool = createPool();
+      await expect(pool.computeBounds(new Float32Array(length))).resolves.toBeNull();
+      await expect(pool.computeBounds(new Float32Array(3))).resolves.not.toBeNull();
+      pool.terminate();
+    },
+  );
+
   it("a batch runs its bounds tasks before its edge tasks, because a body stays out of the view until its bounds arrive", async () => {
     const pool = createPool("/lib/edgeWorker.js", 1);
     const geometry = new TorusKnotGeometry(1, 0.3, 64, 16);
