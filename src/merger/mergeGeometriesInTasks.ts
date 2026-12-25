@@ -181,8 +181,8 @@ export interface MergedArrays {
  * well below a slice of MainThreadSlices.
  */
 const PIECE_COST = 1 << 18;
-/** The cost of an element of the index loop, against an element of a plain copy. */
-const INDEX_COST = 2;
+/** The cost of an element that a loop reads from its array, against an element of a plain copy. */
+const LOOP_COST = 2;
 /** The cost of an element read through getComponent() or getX(). */
 const ACCESSOR_COST = 8;
 
@@ -203,6 +203,22 @@ function* writeAttribute(
     const piece = pieceLength(1);
     for (let start = 0; start < source.length; start += piece) {
       target.set(source.subarray(start, start + piece), offset + start);
+      yield;
+    }
+    return;
+  }
+  if (!attribute.normalized) {
+    // getComponent() converts only normalized values, so this loop skips the accessors, which are slower.
+    const { array, stride } = attribute.data;
+    const { itemSize } = layout;
+    const piece = pieceLength(LOOP_COST * itemSize);
+    for (let start = 0; start < attribute.count; start += piece) {
+      const end = Math.min(attribute.count, start + piece);
+      for (let j = start; j < end; j++) {
+        const read = j * stride + attribute.offset;
+        const write = j * itemSize + offset;
+        for (let c = 0; c < itemSize; c++) target[write + c] = array[read + c];
+      }
       yield;
     }
     return;
@@ -277,7 +293,7 @@ function* writeMergedArrays(
     if (index === null) continue;
     const source = geometry.index as BufferAttribute;
     const plain = hasPlainValues(source) && source.itemSize === 1;
-    const piece = pieceLength(plain ? INDEX_COST : ACCESSOR_COST);
+    const piece = pieceLength(plain ? LOOP_COST : ACCESSOR_COST);
     const array = source.array;
     for (let start = 0; start < source.count; start += piece) {
       const end = Math.min(source.count, start + piece);

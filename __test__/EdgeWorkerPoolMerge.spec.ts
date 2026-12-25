@@ -85,6 +85,16 @@ const interleaved = (offset: number): BufferGeometry => {
   return geometry;
 };
 
+/**
+ * Int16 positions with one element of padding, as GLTFLoader reads a quantized glTF file.
+ */
+const paddedInterleaved = (): BufferGeometry => {
+  const vertexCount = 100_000;
+  const data = Int16Array.from({ length: vertexCount * 4 }, (_, i) => i);
+  const position = new InterleavedBufferAttribute(new InterleavedBuffer(data, 4), 3, 0);
+  return new BufferGeometry().setAttribute("position", position);
+};
+
 const morphed = (offset: number): BufferGeometry => {
   const geometry = new BoxGeometry(1, 1, 1).translate(offset, 0, 0);
   const position = geometry.getAttribute("position");
@@ -198,6 +208,20 @@ describe("EdgeWorkerPool.mergeGeometries", () => {
     // The comparison of the large geometry takes seconds in jsdom.
     20_000,
   );
+
+  test("interleaved positions with padding, larger than one piece of the merge, equal those of three.js, because a quantized glTF file must render as with merge()", async () => {
+    const pool = createPool();
+    const create = () => [paddedInterleaved(), paddedInterleaved()];
+    const positionOf = (geometry: BufferGeometry | null) =>
+      geometry?.getAttribute("position").array ?? [];
+    const merged = positionOf(await pool.mergeGeometries(create()));
+    const expected = positionOf(mergeGeometries(create()));
+
+    expect(merged.length).toBe(expected.length);
+    // toEqual() takes minutes to print the difference of arrays of this size.
+    expect(Array.from(merged).findIndex((value, i) => value !== expected[i])).toBe(-1);
+    pool.terminate();
+  });
 
   const box = () => new BoxGeometry(1, 1, 1);
   test.each<[string, () => BufferGeometry[]]>([
