@@ -62,48 +62,60 @@ const createBoxes = (n: number): BufferGeometry[] => {
   return boxes;
 };
 
-const scenes: Record<string, () => ViewSource[]> = {
-  boxes: () => [
-    {
-      geometries: createBoxes(params.boxesPerSide),
-      bodyColor: [1, 1, 1, 0.2],
-      edgeColor: [1, 1, 1, 0.8],
-    },
+const scenes = new Map<string, () => ViewSource[]>([
+  [
+    "boxes",
+    () => [
+      {
+        geometries: createBoxes(params.boxesPerSide),
+        bodyColor: [1, 1, 1, 0.2],
+        edgeColor: [1, 1, 1, 0.8],
+      },
+    ],
   ],
-  additiveBoxes: () => [
-    {
-      geometries: createBoxes(params.boxesPerSide),
-      bodyColor: [0, 1, 1, 0.05],
-      edgeColor: [0, 1, 1, 0.85],
-      additive: true,
-    },
+  [
+    "additiveBoxes",
+    () => [
+      {
+        geometries: createBoxes(params.boxesPerSide),
+        bodyColor: [0, 1, 1, 0.05],
+        edgeColor: [0, 1, 1, 0.85],
+        additive: true,
+      },
+    ],
   ],
   // The sphere has no edges, so the body and the edges have different centers.
-  opaque: () => [
-    {
-      geometries: [
-        new BoxGeometry(3, 3, 3).rotateY(0.6),
-        new SphereGeometry(1, 96, 48).translate(0, 0, 8),
-      ],
-      bodyColor: [0.2, 0.2, 0.2, 1],
-      edgeColor: [1, 1, 1, 1],
-    },
+  [
+    "opaque",
+    () => [
+      {
+        geometries: [
+          new BoxGeometry(3, 3, 3).rotateY(0.6),
+          new SphereGeometry(1, 96, 48).translate(0, 0, 8),
+        ],
+        bodyColor: [0.2, 0.2, 0.2, 1],
+        edgeColor: [1, 1, 1, 1],
+      },
+    ],
   ],
-  layers: () =>
-    (
-      [
-        [1, 1, 1],
-        [1, 0, 0],
-        [0, 1, 1],
-      ] as const
-    ).map((color, i) => ({
-      geometries: [
-        new BoxGeometry(5, 3, 1).rotateY(0.4).translate(i * 0.8 - 0.8, i * 0.6 - 0.6, i * 4 - 4),
-      ],
-      bodyColor: [...color, 0.3],
-      edgeColor: [...color, 1],
-    })),
-};
+  [
+    "layers",
+    () =>
+      (
+        [
+          [1, 1, 1],
+          [1, 0, 0],
+          [0, 1, 1],
+        ] as const
+      ).map((color, i) => ({
+        geometries: [
+          new BoxGeometry(5, 3, 1).rotateY(0.4).translate(i * 0.8 - 0.8, i * 0.6 - 0.6, i * 4 - 4),
+        ],
+        bodyColor: [...color, 0.3],
+        edgeColor: [...color, 1],
+      })),
+  ],
+]);
 
 const buildViews = async <Edge extends IColorableMergedEdge>(
   sources: ViewSource[],
@@ -157,7 +169,9 @@ const onDomContentsLoaded = async () => {
   renderer.setPixelRatio(params.pixelRatio);
   const { scene } = generateScene(renderer);
 
-  const sources = scenes[params.scene]();
+  const createSources = scenes.get(params.scene);
+  if (typeof createSources !== "function") throw new Error(`Unknown scene: ${params.scene}`);
+  const sources = createSources();
   const views = {
     ColorableMergedAnalyticEdge: await buildViews(
       sources,
@@ -188,7 +202,7 @@ const onDomContentsLoaded = async () => {
   gui.add(setting, "linewidth", 0.25, 8, 0.25).name("linewidth (analytic)").onChange(apply);
   gui.add(setting, "depthOffset", 0, 16, 0.5).name("depthOffset (analytic)").onChange(apply);
   const page = gui.addFolder("Reload the page");
-  page.add(params, "scene", Object.keys(scenes));
+  page.add(params, "scene", [...scenes.keys()]);
   page.add(params, "boxesPerSide", [10, 20, 37]);
   page.add(params, "renderer", ["webgl", "webgpu"]);
   page.add(params, "pixelRatio", [1, 2]);
