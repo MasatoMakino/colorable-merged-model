@@ -26,12 +26,16 @@ import {
   ColorableMergedBodyNodeMaterial,
   ColorableMergedEdgeNodeMaterial,
 } from "../src/webgpu/index.js";
+import { ColorSwitcher } from "./ColorSwitcher.js";
 import { generateScene } from "./GenerateScene.js";
 
 type RGBA = [number, number, number, number];
 
+/** ColorSwitcher changes the colors of these IDs. */
+type ColorId = 1 | -1;
+
 interface ViewSource {
-  geometries: BufferGeometry[];
+  geometries: [id: ColorId, geometry: BufferGeometry][];
   bodyColor: RGBA;
   edgeColor: RGBA;
   /** Thin bodies that are drawn on both sides, and add up. */
@@ -47,15 +51,18 @@ const params = {
   antialias: query.get("antialias") === "true",
 };
 
-const createBoxes = (n: number): BufferGeometry[] => {
+/** Boxes in 8 blocks. Blocks that share a face have different IDs. */
+const createBoxes = (n: number): ViewSource["geometries"] => {
   const size = 0.1;
   const position = (i: number) => (i - n / 2) * size * 3;
-  const boxes: BufferGeometry[] = [];
+  const isFirstHalf = (i: number) => i < n / 2;
+  const boxes: ViewSource["geometries"] = [];
   for (let x = 0; x < n; x++) {
     for (let y = 0; y < n; y++) {
       for (let z = 0; z < n; z++) {
         const box = new BoxGeometry(size, size, size);
-        boxes.push(box.translate(position(x), position(y), position(z)));
+        const id = [x, y, z].filter(isFirstHalf).length % 2 === 0 ? 1 : -1;
+        boxes.push([id, box.translate(position(x), position(y), position(z))]);
       }
     }
   }
@@ -90,8 +97,8 @@ const scenes = new Map<string, () => ViewSource[]>([
     () => [
       {
         geometries: [
-          new BoxGeometry(3, 3, 3).rotateY(0.6),
-          new SphereGeometry(1, 96, 48).translate(0, 0, 8),
+          [1, new BoxGeometry(3, 3, 3).rotateY(0.6)],
+          [-1, new SphereGeometry(1, 96, 48).translate(0, 0, 8)],
         ],
         bodyColor: [0.2, 0.2, 0.2, 1],
         edgeColor: [1, 1, 1, 1],
@@ -109,7 +116,12 @@ const scenes = new Map<string, () => ViewSource[]>([
         ] as const
       ).map((color, i) => ({
         geometries: [
-          new BoxGeometry(5, 3, 1).rotateY(0.4).translate(i * 0.8 - 0.8, i * 0.6 - 0.6, i * 4 - 4),
+          [
+            i % 2 === 0 ? 1 : -1,
+            new BoxGeometry(5, 3, 1)
+              .rotateY(0.4)
+              .translate(i * 0.8 - 0.8, i * 0.6 - 0.6, i * 4 - 4),
+          ],
         ],
         bodyColor: [...color, 0.3],
         edgeColor: [...color, 1],
@@ -131,14 +143,14 @@ const buildViews = async <Edge extends IColorableMergedEdge>(
     });
     const bodyColors = new TweenableColorMap("colors");
     const edgeColors = new TweenableColorMap("colors");
-    for (const [id, geometry] of geometries.entries()) {
-      // One color for every geometry: the color table is limited by the uniforms of the GPU.
-      if (id === 0) {
-        bodyColors.add(bodyColor, id);
-        edgeColors.add(edgeColor, id);
-      }
-      await view.body?.geometryMerger.add(geometry.clone(), bodyColors, 0);
-      await view.edge?.geometryMerger.add(geometry, edgeColors, 0);
+    // Geometries share an ID: the size of the color table is limited by the uniforms of the GPU.
+    for (const id of new Set(geometries.map(([id]) => id))) {
+      bodyColors.add(bodyColor, id);
+      edgeColors.add(edgeColor, id);
+    }
+    for (const [id, geometry] of geometries) {
+      await view.body?.geometryMerger.add(geometry.clone(), bodyColors, id);
+      await view.edge?.geometryMerger.add(geometry, edgeColors, id);
     }
     await view.merge();
     if (view.body) {
@@ -185,6 +197,11 @@ const onDomContentsLoaded = async () => {
     ),
   };
   scene.add(...Object.values(views));
+  for (const { children } of Object.values(views)) {
+    for (const [i, { bodyColor, edgeColor }] of sources.entries()) {
+      new ColorSwitcher(children[i] as ColorableMergedView, bodyColor, edgeColor);
+    }
+  }
 
   const setting = { edgeClass: "ColorableMergedAnalyticEdge", linewidth: 1, depthOffset: 4 };
   const apply = () => {
