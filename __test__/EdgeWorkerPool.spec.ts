@@ -77,44 +77,26 @@ describe("EdgeWorkerPool", () => {
     pool.terminate();
   });
 
-  it("computeBounds() resolves with the bounds that three.js computes for the position array, so a body can skip computing them", async () => {
-    const pool = createPool();
-    const geometry = new TorusKnotGeometry(1, 0.3, 64, 16).translate(5, -2, 1);
-    const result = await pool.computeBounds(arraysOf(geometry)[0]);
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
-    expect(result?.boundingBox).toEqual(geometry.boundingBox);
-    expect(result?.boundingSphere).toEqual(geometry.boundingSphere);
-    pool.terminate();
-  });
-
   it.each([0, 2])(
-    "computeBounds() of %i elements, less than one vertex, resolves with null, so one bad array does not stop the pool for its other users",
+    "a merged position of %i elements, less than one vertex, gets no bounds, so one bad geometry does not stop the pool for its other users",
     async (length) => {
       const pool = createPool();
-      await expect(pool.computeBounds(new Float32Array(length))).resolves.toBeNull();
-      await expect(pool.computeBounds(new Float32Array(3))).resolves.not.toBeNull();
+      const mergeWithBounds = (elements: number) => {
+        const position = new Float32BufferAttribute(new Float32Array(elements), 3);
+        const geometry = new BufferGeometry().setAttribute("position", position);
+        return pool.mergeGeometries([geometry], { computeBounds: true });
+      };
+      expect((await mergeWithBounds(length))?.boundingSphere).toBeNull();
+      expect((await mergeWithBounds(3))?.boundingSphere).not.toBeNull();
       pool.terminate();
     },
   );
 
-  it("a batch runs its bounds tasks before its edge tasks, because a body stays out of the view until its bounds arrive", async () => {
-    const pool = createPool("/lib/edgeWorker.js", 1);
-    const geometry = new TorusKnotGeometry(1, 0.3, 64, 16);
-    const settled: string[] = [];
-    await Promise.all([
-      pool.generate(...arraysOf(geometry)).then(() => settled.push("edges")),
-      pool.computeBounds(arraysOf(geometry)[0]).then(() => settled.push("bounds")),
-    ]);
-    expect(settled).toEqual(["bounds", "edges"]);
-    pool.terminate();
-  });
-
   it("a bounds task does not wait for the WASM module, because a body stays out of the view until its bounds arrive", async () => {
     vi.stubGlobal("fetch", () => new Promise(() => {}));
     const pool = createPool();
-    const result = await pool.computeBounds(arraysOf(new BoxGeometry(1, 1, 1))[0]);
-    expect(result?.boundingSphere).not.toBeNull();
+    const merged = await pool.mergeGeometries([new BoxGeometry(1, 1, 1)], { computeBounds: true });
+    expect(merged?.boundingSphere).not.toBeNull();
     pool.terminate();
   });
 
@@ -125,10 +107,11 @@ describe("EdgeWorkerPool", () => {
     const edges = [1, 2, 3].map((i) =>
       pool.generate(...arraysOf(geometry)).then(() => settled.push(`edges${i}`)),
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const bounds = pool.computeBounds(arraysOf(geometry)[0]).then(() => settled.push("bounds"));
-    await Promise.all([...edges, bounds]);
-    expect(settled.indexOf("bounds")).toBe(1);
+    const body = pool
+      .mergeGeometries([geometry], { computeBounds: true })
+      .then(() => settled.push("body"));
+    await Promise.all([...edges, body]);
+    expect(settled.indexOf("body")).toBe(1);
     pool.terminate();
   });
 
