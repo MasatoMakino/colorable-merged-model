@@ -14,7 +14,7 @@ import {
   Vector3,
 } from "three";
 import { ColorableMergedView } from "../ColorableMergedView.js";
-import { MainThreadSlices } from "../merger/MainThreadSlices.js";
+import { runInSlices } from "../merger/MainThreadSlices.js";
 
 /**
  * Segments per instance. With one instance per segment, the cost per instance
@@ -54,24 +54,15 @@ interface SegmentData {
   chunkBounds: Float32Array;
 }
 
-function allocateSegments(edges: readonly BufferGeometry[]): SegmentData {
+/** Yields after at most one chunk, so that the caller can pause. */
+function* packSegments(edges: readonly BufferGeometry[]): Generator<void, SegmentData> {
   let pointCount = 0;
   for (const source of edges) pointCount += source.getAttribute("position").count;
   const rows = Math.max(1, Math.ceil(pointCount / SEGMENT_TEXTURE_WIDTH));
   const texels = new Float32Array(rows * SEGMENT_TEXTURE_WIDTH * 4);
   texels.fill(-1, pointCount * 4);
-  return {
-    pointCount,
-    texels,
-    chunkBounds: new Float32Array(Math.ceil(pointCount / CHUNK_POINTS) * 6),
-  };
-}
+  const chunkBounds = new Float32Array(Math.ceil(pointCount / CHUNK_POINTS) * 6);
 
-/** Yields after at most one chunk, so that the caller can pause. */
-function* writeSegments(
-  edges: readonly BufferGeometry[],
-  { texels, chunkBounds }: SegmentData,
-): Generator<void> {
   let point = 0;
   for (const source of edges) {
     const position = source.getAttribute("position").array;
@@ -113,6 +104,7 @@ function* writeSegments(
       yield;
     }
   }
+  return { pointCount, texels, chunkBounds };
 }
 
 /**
@@ -164,26 +156,15 @@ export class SegmentTextureGeometry extends InstancedBufferGeometry {
    * @param edges Each has a position attribute of a Float32Array with two points per segment, and MODEL_INDEX.
    */
   static merge(edges: readonly BufferGeometry[]): SegmentTextureGeometry {
-    const data = allocateSegments(edges);
-    const writer = writeSegments(edges, data);
-    while (!writer.next().done);
-    return new SegmentTextureGeometry(data);
+    const steps = packSegments(edges);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return new SegmentTextureGeometry(step.value);
   }
 
   /** {@link merge} in short tasks, after the calling task. */
   static async mergeInSlices(edges: readonly BufferGeometry[]): Promise<SegmentTextureGeometry> {
-    const slices = new MainThreadSlices();
-    try {
-      await slices.nextSlice();
-      const data = allocateSegments(edges);
-      const writer = writeSegments(edges, data);
-      while (!writer.next().done) {
-        if (slices.isSliceOver) await slices.nextSlice();
-      }
-      return new SegmentTextureGeometry(data);
-    } finally {
-      slices.close();
-    }
+    return new SegmentTextureGeometry(await runInSlices(packSegments(edges)));
   }
 
   override computeBoundingBox(): void {

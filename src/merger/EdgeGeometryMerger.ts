@@ -152,7 +152,7 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
         deferred && edges.length > 0
           ? this.setMergedGeometry(await this.mergeGeometriesDeferred(edges))
           : this.applyMerge(edges);
-      if (merged && deferred && this.computesBounds()) {
+      if (merged && deferred && this.computesSourceBounds()) {
         this.setMergedBounds(edges);
       }
       return merged;
@@ -173,7 +173,8 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
     return this.mergeGeometries(geometries);
   }
 
-  private computesBounds(): boolean {
+  /** Whether the bounds of the merged geometry come from the bounds of its sources. */
+  protected computesSourceBounds(): boolean {
     return this.option.edgeWorkerPool !== undefined && this.option.computeBoundsInWorker !== false;
   }
 
@@ -238,7 +239,7 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
         if (signal.aborted) return;
         try {
           const edges = await this.toMergeSource(entry.source.geometry, entry.source.uniformIndex);
-          if (this.computesBounds() && readGeometryCount(edges) > 0) {
+          if (this.computesSourceBounds() && readGeometryCount(edges) > 0) {
             edges.computeBoundingBox();
             edges.computeBoundingSphere();
           }
@@ -262,7 +263,7 @@ export class EdgeGeometryMerger extends GeometryMerger<ColorableMergedEdgeParam>
   ): Promise<BufferGeometry> {
     const result = await pool.generate(input.position, input.index, {
       thresholdAngle: this.option.edgeDetail,
-      computeBounds: this.computesBounds(),
+      computeBounds: this.computesSourceBounds(),
       signal,
     });
     const edges = new BufferGeometry();

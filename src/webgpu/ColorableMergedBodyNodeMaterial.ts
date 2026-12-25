@@ -24,7 +24,7 @@ export class ColorableMergedBodyNodeMaterial
   implements IColorableMergedNodeMaterial
 {
   readonly isColorableMergedMaterial: boolean = true;
-  readonly indexedColors: Vector4[] = [];
+  readonly indexedColors: Vector4[];
   readonly uniformsColorArray: UniformArrayNode<"vec4">;
 
   protected readonly colorConverter = new Color();
@@ -36,15 +36,9 @@ export class ColorableMergedBodyNodeMaterial
     param?: ColorableMergedNodeBodyMaterialParam,
   ) {
     super();
-    if (colors.getSize() === 0) {
-      throw new Error(`ColorableMergedNodeMaterialには少なくとも1つ以上のTweenableColorが必要です。
-          このMaterialに紐づけられたTweenableColoMapには1つもTweenableColorが登録されていません。`);
-    }
-
-    this.indexedColors = ColorableMergedBodyNodeMaterial.initColorUniformArray(colors.getSize());
-    this.uniformsColorArray = ColorableMergedBodyNodeMaterial.initUniformsColorArray(
-      this.indexedColors,
-    );
+    const table = ColorableMergedBodyNodeMaterial.createColorTable(colors);
+    this.indexedColors = table.indexedColors;
+    this.uniformsColorArray = table.uniformsColorArray;
 
     const colorElement = ColorableMergedBodyNodeMaterial.getColorElement(this.uniformsColorArray);
     this.colorNode = materialColor.mul(colorElement.xyz);
@@ -60,12 +54,16 @@ export class ColorableMergedBodyNodeMaterial
     colors.updateUniformsAll();
   }
 
-  static initColorUniformArray(colorLength: number) {
-    return Array.from({ length: colorLength }, () => new Vector4(1, 1, 1, 1));
-  }
-
-  static initUniformsColorArray(vec4Array: Vector4[]) {
-    return uniformArray<"vec4">(vec4Array, "vec4");
+  /** @throws Error if `colors` has no color. */
+  static createColorTable(
+    colors: TweenableColorMap,
+  ): Pick<IColorableMergedNodeMaterial, "indexedColors" | "uniformsColorArray"> {
+    if (colors.getSize() === 0) {
+      throw new Error(`ColorableMergedNodeMaterialには少なくとも1つ以上のTweenableColorが必要です。
+          このMaterialに紐づけられたTweenableColoMapには1つもTweenableColorが登録されていません。`);
+    }
+    const indexedColors = Array.from({ length: colors.getSize() }, () => new Vector4(1, 1, 1, 1));
+    return { indexedColors, uniformsColorArray: uniformArray<"vec4">(indexedColors, "vec4") };
   }
 
   /**

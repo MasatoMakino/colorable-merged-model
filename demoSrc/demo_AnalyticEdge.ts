@@ -12,11 +12,13 @@ import {
   WebGLRenderer,
 } from "three";
 import { WebGLNodesHandler } from "three/examples/jsm/tsl/WebGLNodesHandler.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { WebGPURenderer } from "three/webgpu";
 import {
   ColorableMergedEdge,
   type ColorableMergedEdgeClass,
   ColorableMergedView,
+  EdgeWorkerPool,
   type IColorableMergedEdge,
   TweenableColorMap,
 } from "../src/index.js";
@@ -27,6 +29,8 @@ import {
   ColorableMergedEdgeNodeMaterial,
 } from "../src/webgpu/index.js";
 import { ColorSwitcher } from "./ColorSwitcher.js";
+import { wasmUrl, workerUrl } from "./edgeWorkerPool.js";
+import { FrameMonitor, formatFrameStats } from "./FrameMonitor.js";
 import { generateScene } from "./GenerateScene.js";
 
 type RGBA = [number, number, number, number];
@@ -49,24 +53,43 @@ const params = {
   renderer: query.get("renderer") ?? "webgl",
   pixelRatio: Number(query.get("pixelRatio") ?? 1),
   antialias: query.get("antialias") === "true",
+  merge: query.get("merge") ?? "merge",
 };
+const mergeModes = ["merge", "deferred", "deferredInWorkers"];
 
-/** Boxes in 8 blocks. Blocks that share a face have different IDs. */
-const createBoxes = (n: number): ViewSource["geometries"] => {
+/** Blocks that share a face have different IDs. */
+const blockIds: ColorId[] = [-1, 1, 1, -1, 1, -1, -1, 1];
+
+/** Boxes in 8 blocks. */
+const createBoxes = (n: number): { block: number; box: BufferGeometry }[] => {
   const size = 0.1;
   const position = (i: number) => (i - n / 2) * size * 3;
-  const isFirstHalf = (i: number) => i < n / 2;
-  const boxes: ViewSource["geometries"] = [];
+  const half = (i: number) => (i < n / 2 ? 0 : 1);
+  const boxes: { block: number; box: BufferGeometry }[] = [];
   for (let x = 0; x < n; x++) {
     for (let y = 0; y < n; y++) {
       for (let z = 0; z < n; z++) {
         const box = new BoxGeometry(size, size, size);
-        const id = [x, y, z].filter(isFirstHalf).length % 2 === 0 ? 1 : -1;
-        boxes.push([id, box.translate(position(x), position(y), position(z))]);
+        boxes.push({
+          block: half(x) * 4 + half(y) * 2 + half(z),
+          box: box.translate(position(x), position(y), position(z)),
+        });
       }
     }
   }
   return boxes;
+};
+
+const createSeparateBoxes = (): ViewSource["geometries"] =>
+  createBoxes(params.boxesPerSide).map(({ block, box }) => [blockIds[block], box]);
+
+/** One geometry per block. EdgeWorkerPool takes only geometries above 256 triangles. */
+const createMergedBlocks = (): ViewSource["geometries"] => {
+  const boxes = createBoxes(params.boxesPerSide);
+  return blockIds.map((id, i) => [
+    id,
+    mergeGeometries(boxes.filter(({ block }) => block === i).map(({ box }) => box)),
+  ]);
 };
 
 const scenes = new Map<string, () => ViewSource[]>([
@@ -74,7 +97,17 @@ const scenes = new Map<string, () => ViewSource[]>([
     "boxes",
     () => [
       {
-        geometries: createBoxes(params.boxesPerSide),
+        geometries: createSeparateBoxes(),
+        bodyColor: [1, 1, 1, 0.2],
+        edgeColor: [1, 1, 1, 0.8],
+      },
+    ],
+  ],
+  [
+    "mergedBlocks",
+    () => [
+      {
+        geometries: createMergedBlocks(),
         bodyColor: [1, 1, 1, 0.2],
         edgeColor: [1, 1, 1, 0.8],
       },
@@ -84,7 +117,7 @@ const scenes = new Map<string, () => ViewSource[]>([
     "additiveBoxes",
     () => [
       {
-        geometries: createBoxes(params.boxesPerSide),
+        geometries: createSeparateBoxes(),
         bodyColor: [0, 1, 1, 0.05],
         edgeColor: [0, 1, 1, 0.85],
         additive: true,
@@ -129,16 +162,86 @@ const scenes = new Map<string, () => ViewSource[]>([
   ],
 ]);
 
+/** The steps of a deferred merge, with their times since the call. */
+class MergeLog {
+  private readonly element = document.createElement("pre");
+  private start = 0;
+
+  constructor() {
+    document.body.appendChild(this.element);
+  }
+
+  begin(title: string): void {
+    this.element.textContent += `${title}\n`;
+    this.start = performance.now();
+  }
+
+  add(step: string): void {
+    const ms = (performance.now() - this.start).toFixed(1).padStart(8);
+    this.element.textContent += `${ms} ms  ${step}\n`;
+  }
+}
+
+class LoggedEdgeWorkerPool extends EdgeWorkerPool {
+  constructor(private readonly log: MergeLog) {
+    super({ workerUrl, wasmUrl });
+  }
+
+  override async generate(...args: Parameters<EdgeWorkerPool["generate"]>) {
+    const result = await super.generate(...args);
+    this.log.add(
+      `a worker returned ${(result.position.length / 6).toLocaleString()} edge segments`,
+    );
+    return result;
+  }
+}
+
+interface MergeRunner {
+  pool?: EdgeWorkerPool;
+  /** Calls `show` when the view can be in the scene. */
+  run: (view: ColorableMergedView<IColorableMergedEdge>, show: () => void) => Promise<void>;
+}
+
+const createMergeRunner = (): MergeRunner => {
+  if (!mergeModes.includes(params.merge)) throw new Error(`Unknown merge: ${params.merge}`);
+  if (params.merge === "merge") {
+    return {
+      run: async (view, show) => {
+        await view.merge();
+        show();
+      },
+    };
+  }
+  const log = new MergeLog();
+  const monitor = new FrameMonitor();
+  const pool = params.merge === "deferredInWorkers" ? new LoggedEdgeWorkerPool(log) : undefined;
+  const run: MergeRunner["run"] = async (view, show) => {
+    log.begin(
+      `${view.edge?.constructor.name}, ${pool ? `${pool.maxWorkers} workers` : "main thread only"}`,
+    );
+    view.body?.addEventListener("added", () => log.add("the body returned to the view"));
+    view.edge?.addEventListener("added", () => log.add("the edge returned to the view"));
+    const merged = view.mergeWithDeferredEdges();
+    log.add("mergeWithDeferredEdges() returned");
+    show();
+    monitor.start();
+    await merged;
+    log.add(formatFrameStats(monitor.stop()));
+  };
+  return { pool, run };
+};
+
 const buildViews = async <Edge extends IColorableMergedEdge>(
+  root: Group,
   sources: ViewSource[],
   edgeClass: ColorableMergedEdgeClass<Edge>,
   edgeMaterialClass: new (colors: TweenableColorMap) => Material,
-): Promise<Group> => {
-  const root = new Group();
+  { pool, run }: MergeRunner,
+): Promise<void> => {
   for (const { geometries, bodyColor, edgeColor, additive } of sources) {
     const view = new ColorableMergedView({
-      bodyOption: { color: bodyColor },
-      edgeOption: { color: edgeColor, useFastEdgesGeometry: true },
+      bodyOption: { color: bodyColor, edgeWorkerPool: pool },
+      edgeOption: { color: edgeColor, useFastEdgesGeometry: true, edgeWorkerPool: pool },
       edgeClass,
     });
     const bodyColors = new TweenableColorMap("colors");
@@ -152,7 +255,6 @@ const buildViews = async <Edge extends IColorableMergedEdge>(
       await view.body?.geometryMerger.add(geometry.clone(), bodyColors, id);
       await view.edge?.geometryMerger.add(geometry, edgeColors, id);
     }
-    await view.merge();
     if (view.body) {
       view.body.material = new ColorableMergedBodyNodeMaterial(bodyColors, {
         side: additive ? DoubleSide : FrontSide,
@@ -160,9 +262,8 @@ const buildViews = async <Edge extends IColorableMergedEdge>(
       });
     }
     if (view.edge) view.edge.material = new edgeMaterialClass(edgeColors);
-    root.add(view);
+    await run(view, () => root.add(view));
   }
-  return root;
 };
 
 const createRenderer = async () => {
@@ -184,19 +285,24 @@ const onDomContentsLoaded = async () => {
   const createSources = scenes.get(params.scene);
   if (typeof createSources !== "function") throw new Error(`Unknown scene: ${params.scene}`);
   const sources = createSources();
-  const views = {
-    ColorableMergedAnalyticEdge: await buildViews(
-      sources,
-      ColorableMergedAnalyticEdge,
-      ColorableMergedAnalyticEdgeNodeMaterial,
-    ),
-    ColorableMergedEdge: await buildViews(
-      sources,
-      ColorableMergedEdge,
-      ColorableMergedEdgeNodeMaterial,
-    ),
-  };
+  const views = { ColorableMergedAnalyticEdge: new Group(), ColorableMergedEdge: new Group() };
   scene.add(...Object.values(views));
+  views.ColorableMergedEdge.visible = false;
+  const runner = createMergeRunner();
+  await buildViews(
+    views.ColorableMergedAnalyticEdge,
+    sources,
+    ColorableMergedAnalyticEdge,
+    ColorableMergedAnalyticEdgeNodeMaterial,
+    runner,
+  );
+  await buildViews(
+    views.ColorableMergedEdge,
+    sources,
+    ColorableMergedEdge,
+    ColorableMergedEdgeNodeMaterial,
+    runner,
+  );
   for (const { children } of Object.values(views)) {
     for (const [i, { bodyColor, edgeColor }] of sources.entries()) {
       new ColorSwitcher(children[i] as ColorableMergedView, bodyColor, edgeColor);
@@ -224,6 +330,7 @@ const onDomContentsLoaded = async () => {
   page.add(params, "renderer", ["webgl", "webgpu"]);
   page.add(params, "pixelRatio", [1, 2]);
   page.add(params, "antialias");
+  page.add(params, "merge", mergeModes);
   page.onChange(() => {
     location.search = new URLSearchParams(
       Object.entries(params).map(([key, value]) => [key, String(value)]),

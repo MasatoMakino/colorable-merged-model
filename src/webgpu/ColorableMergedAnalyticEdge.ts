@@ -23,6 +23,11 @@ class AnalyticEdgeGeometryMerger extends EdgeGeometryMerger {
   ): Promise<BufferGeometry> {
     return SegmentTextureGeometry.mergeInSlices(geometries);
   }
+
+  /** SegmentTextureGeometry has the bounds of its chunks. */
+  protected override computesSourceBounds(): boolean {
+    return false;
+  }
 }
 
 const localToClip = new Matrix4();
