@@ -130,8 +130,18 @@ const normalizedIndex = (): BufferGeometry => {
 };
 
 describe("EdgeWorkerPool.mergeGeometries", () => {
+  /**
+   * Delivers each message in a task of its own, as a browser does. A port of Node handles the
+   * messages that arrive meanwhile in the same task, so no other task runs between them.
+   */
+  class TaskMessageChannel {
+    readonly port1 = { onmessage: null as (() => void) | null, close: () => {} };
+    readonly port2 = { postMessage: () => void setTimeout(() => this.port1.onmessage?.(), 0) };
+  }
+
   beforeEach(() => {
     installFakeEdgeWorker();
+    vi.stubGlobal("MessageChannel", TaskMessageChannel);
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -268,12 +278,23 @@ describe("EdgeWorkerPool.mergeGeometries", () => {
     return counter;
   };
 
-  // Discard condition: technical. The input exceeds the cost of one task of the merge
-  // (TASK_BUDGET in src/merger/mergeGeometriesInTasks.ts). Enlarge the input if the budget grows.
-  test("a geometry of millions of elements merges over several tasks, so the merge does not block rendering or input", async () => {
+  const triangle = new BufferGeometry().setAttribute(
+    "position",
+    new BufferAttribute(new Float32Array(9), 3),
+  );
+  // Discard condition: technical. Each input takes longer to merge than a few slices of
+  // MainThreadSlices. Enlarge the inputs if the slices or the machines make the count too low.
+  test.each<[string, () => BufferGeometry[]]>([
+    ["a geometry of millions of elements merges", () => [largeIndexed()]],
+    [
+      "hundreds of thousands of tiny geometries merge",
+      () => Array.from({ length: 300_000 }, () => triangle),
+    ],
+  ])("%s over several tasks, so the merge does not block rendering or input", async (_, create) => {
     const pool = createPool();
+    const geometries = create();
     const counter = countTasks();
-    await pool.mergeGeometries([largeIndexed()]);
+    await pool.mergeGeometries(geometries);
     counter.running = false;
 
     expect(counter.tasks).toBeGreaterThanOrEqual(3);

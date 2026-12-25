@@ -4,6 +4,7 @@ import {
   type InterleavedBufferAttribute,
   type TypedArray,
 } from "three";
+import { MainThreadSlices } from "./MainThreadSlices.js";
 /** A typed array of an attribute, as BufferAttribute accepts. */
 export type AttributeArray =
   | Int8Array
@@ -173,83 +174,56 @@ export interface MergedArrays {
   morphTargets: AttributeArray[];
 }
 
-/** The cost of one task, in elements of a plain copy: 16 MB of a Float32Array, well below a long task of 50 ms. */
-const TASK_BUDGET = 1 << 22;
+/**
+ * The cost of one piece, in elements of a plain copy: 1 MB of a Float32Array,
+ * well below a slice of MainThreadSlices.
+ */
+const PIECE_COST = 1 << 18;
 /** The cost of an element of the index loop, against an element of a plain copy. */
 const INDEX_COST = 2;
 /** The cost of an element read through getComponent() or getX(). */
 const ACCESSOR_COST = 8;
 
-const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const pieceLength = (cost: number): number => Math.max(1, Math.floor(PIECE_COST / cost));
 
 /**
- * Splits the copies into tasks of at most TASK_BUDGET, also inside one large
- * geometry. The allocation of the merged arrays runs in a task of its own.
+ * Writes one attribute at `offset` of the merged array, as `mergeAttributes()`
+ * of three.js does. Yields after each piece, so that the caller can pause.
  */
-class TaskBudget {
-  private spent = TASK_BUDGET;
-
-  constructor(private readonly checkpoint: () => void) {}
-
-  /** The elements of one piece that fits in a task. */
-  static pieceLength(cost: number): number {
-    return Math.max(1, Math.floor(TASK_BUDGET / cost));
-  }
-
-  async spend(cost: number): Promise<void> {
-    if (this.spent + cost > TASK_BUDGET) {
-      await nextTask();
-      this.checkpoint();
-      this.spent = 0;
-    }
-    this.spent += cost;
-  }
-}
-
-/** Writes one attribute at `offset` of the merged array, as `mergeAttributes()` of three.js does. */
-async function copyAttribute(
+function* writeAttribute(
   target: AttributeArray,
   offset: number,
   attribute: SourceAttribute,
   layout: AttributeLayout,
-  budget: TaskBudget,
-): Promise<number> {
+): Generator<void> {
   if (!(attribute as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute) {
     const source = attribute.array as AttributeArray;
-    const piece = TaskBudget.pieceLength(1);
+    const piece = pieceLength(1);
     for (let start = 0; start < source.length; start += piece) {
-      const end = Math.min(source.length, start + piece);
-      await budget.spend(end - start);
-      target.set(source.subarray(start, end), offset + start);
+      target.set(source.subarray(start, start + piece), offset + start);
+      yield;
     }
-  } else {
-    const view = new BufferAttribute(target as TypedArray, layout.itemSize, layout.normalized);
-    const tupleOffset = offset / layout.itemSize;
-    const piece = TaskBudget.pieceLength(ACCESSOR_COST * layout.itemSize);
-    for (let start = 0; start < attribute.count; start += piece) {
-      const end = Math.min(attribute.count, start + piece);
-      await budget.spend((end - start) * ACCESSOR_COST * layout.itemSize);
-      for (let j = start; j < end; j++) {
-        for (let c = 0; c < layout.itemSize; c++) {
-          view.setComponent(j + tupleOffset, c, attribute.getComponent(j, c));
-        }
+    return;
+  }
+  const view = new BufferAttribute(target as TypedArray, layout.itemSize, layout.normalized);
+  const tupleOffset = offset / layout.itemSize;
+  const piece = pieceLength(ACCESSOR_COST * layout.itemSize);
+  for (let start = 0; start < attribute.count; start += piece) {
+    const end = Math.min(attribute.count, start + piece);
+    for (let j = start; j < end; j++) {
+      for (let c = 0; c < layout.itemSize; c++) {
+        view.setComponent(j + tupleOffset, c, attribute.getComponent(j, c));
       }
     }
+    yield;
   }
-  return offset + attribute.count * layout.itemSize;
 }
 
-/**
- * Merges the geometries into the arrays that `mergeGeometries()` of three.js
- * gives, on the main thread in tasks after the calling task. `checkpoint`
- * runs after each wait for a task, and stops the merge when it throws.
- */
-export async function mergeInTasks(
+/** Allocates the merged arrays and writes the geometries into them. Yields as {@link writeAttribute} does. */
+function* writeMergedArrays(
   geometries: readonly BufferGeometry[],
   layout: MergeLayout,
-  checkpoint: () => void,
-): Promise<MergedArrays> {
-  const budget = new TaskBudget(checkpoint);
+): Generator<void, MergedArrays> {
   const attributeOf = (geometry: BufferGeometry, name: string) =>
     (geometry.attributes as AttributeMap)[name];
   const morphTargetOf = (geometry: BufferGeometry, target: MorphTargetLayout) =>
@@ -263,15 +237,22 @@ export async function mergeInTasks(
     return new layout.arrayType(length);
   };
 
-  // The allocation runs in a task of its own, after the calling task.
-  await budget.spend(TASK_BUDGET);
-  const attributes = layout.attributes.map((a) => allocate(a, (g) => attributeOf(g, a.name)));
-  const morphTargets = layout.morphTargets.map((t) => allocate(t, (g) => morphTargetOf(g, t)));
+  const attributes: AttributeArray[] = [];
+  for (const a of layout.attributes) {
+    attributes.push(allocate(a, (g) => attributeOf(g, a.name)));
+    yield;
+  }
+  const morphTargets: AttributeArray[] = [];
+  for (const t of layout.morphTargets) {
+    morphTargets.push(allocate(t, (g) => morphTargetOf(g, t)));
+    yield;
+  }
   let index: Uint32Array | null = null;
   if (layout.indexed) {
     let length = 0;
     for (const geometry of geometries) length += (geometry.index as BufferAttribute).count;
     index = new Uint32Array(length);
+    yield;
   }
 
   const attributeOffsets = attributes.map(() => 0);
@@ -282,22 +263,14 @@ export async function mergeInTasks(
   let needsUint32 = false;
   for (const geometry of geometries) {
     for (const [i, a] of layout.attributes.entries()) {
-      attributeOffsets[i] = await copyAttribute(
-        attributes[i],
-        attributeOffsets[i],
-        attributeOf(geometry, a.name),
-        a,
-        budget,
-      );
+      const attribute = attributeOf(geometry, a.name);
+      yield* writeAttribute(attributes[i], attributeOffsets[i], attribute, a);
+      attributeOffsets[i] += attribute.count * a.itemSize;
     }
     for (const [i, t] of layout.morphTargets.entries()) {
-      morphOffsets[i] = await copyAttribute(
-        morphTargets[i],
-        morphOffsets[i],
-        morphTargetOf(geometry, t),
-        t,
-        budget,
-      );
+      const target = morphTargetOf(geometry, t);
+      yield* writeAttribute(morphTargets[i], morphOffsets[i], target, t);
+      morphOffsets[i] += target.count * t.itemSize;
     }
     if (index === null) continue;
     const source = geometry.index as BufferAttribute;
@@ -305,18 +278,17 @@ export async function mergeInTasks(
       !(source as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute &&
       source.itemSize === 1 &&
       !source.normalized;
-    const cost = plain ? INDEX_COST : ACCESSOR_COST;
-    const piece = TaskBudget.pieceLength(cost);
+    const piece = pieceLength(plain ? INDEX_COST : ACCESSOR_COST);
     const array = source.array;
     for (let start = 0; start < source.count; start += piece) {
       const end = Math.min(source.count, start + piece);
-      await budget.spend((end - start) * cost);
       for (let j = start; j < end; j++) {
         // The values of index.getX() of three.js, which reads a plain index as its array.
         const value = (plain ? array[j] : source.getX(j)) + vertexOffset;
         if (value >= 65535) needsUint32 = true;
         index[write++] = value;
       }
+      yield;
     }
     vertexOffset += geometry.attributes.position.count;
   }
@@ -325,6 +297,35 @@ export async function mergeInTasks(
     attributes,
     morphTargets,
   };
+}
+
+/**
+ * Merges the geometries into the arrays that `mergeGeometries()` of three.js
+ * gives, on the main thread in short tasks after the calling task. `checkpoint`
+ * runs at the start of each task, and stops the merge when it throws.
+ */
+export async function mergeInTasks(
+  geometries: readonly BufferGeometry[],
+  layout: MergeLayout,
+  checkpoint: () => void,
+): Promise<MergedArrays> {
+  const slices = new MainThreadSlices();
+  const nextTask = async () => {
+    await slices.nextSlice();
+    checkpoint();
+  };
+  try {
+    await nextTask();
+    const writer = writeMergedArrays(geometries, layout);
+    let step = writer.next();
+    while (!step.done) {
+      if (slices.isSliceOver) await nextTask();
+      step = writer.next();
+    }
+    return step.value;
+  } finally {
+    slices.close();
+  }
 }
 
 function toAttribute(array: AttributeArray, layout: AttributeLayout): BufferAttribute {
