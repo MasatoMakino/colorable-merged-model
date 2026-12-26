@@ -135,6 +135,7 @@ const view = new ColorableMergedView({
     edgeWorkerPool?: EdgeWorkerPool; // Needs useFastEdgesGeometry: true
     computeBoundsInWorker?: boolean; // Default: true
   };
+  edgeClass?: ColorableMergedEdgeClass; // Default: ColorableMergedEdge
 });
 ```
 
@@ -147,7 +148,7 @@ const view = new ColorableMergedView({
 **Properties:**
 
 - `body?: ColorableMergedBody` - Mesh body component
-- `edge?: ColorableMergedEdge` - Edge line component
+- `edge?: ColorableMergedEdge` - Edge line component. When you set `edgeClass`, it is an instance of that class
 
 ### TweenableColorMap
 

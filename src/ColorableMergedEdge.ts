@@ -1,4 +1,4 @@
-import { LineSegments } from "three";
+import { type BufferGeometry, LineSegments, type Material, type Object3D } from "three";
 import type { EdgeWorkerPool } from "./EdgeWorkerPool.js";
 import { EdgeGeometryMerger } from "./index.js";
 
@@ -27,19 +27,24 @@ export interface ColorableMergedEdgeParam {
   computeBoundsInWorker?: boolean;
 }
 
-export class ColorableMergedEdge extends LineSegments {
+/** The edge object of a ColorableMergedView. */
+export interface IColorableMergedEdge extends Object3D {
+  geometry: BufferGeometry;
+  material: Material | Material[];
+  readonly geometryMerger: EdgeGeometryMerger;
+}
+
+export type ColorableMergedEdgeClass<Edge extends IColorableMergedEdge> = new (
+  option: ColorableMergedEdgeParam,
+) => Edge;
+
+export class ColorableMergedEdge extends LineSegments implements IColorableMergedEdge {
   readonly geometryMerger: EdgeGeometryMerger;
   /**
    * @throws Error if `option.edgeWorkerPool` is set and `option.useFastEdgesGeometry` is not true.
    */
   constructor(option: ColorableMergedEdgeParam) {
     super();
-    if (option.edgeWorkerPool !== undefined && option.useFastEdgesGeometry !== true) {
-      throw new Error(
-        "ColorableMergedEdge: edgeWorkerPool generates the output of FastEdgesGeometry, so it needs useFastEdgesGeometry: true",
-      );
-    }
-    option.edgeDetail = option.edgeDetail ?? 7;
     this.geometryMerger = new EdgeGeometryMerger(this, option);
   }
 }
