@@ -62,13 +62,9 @@ export class EdgeWorkerHandler {
   private runBounds(task: EdgeWorkerBoundsTaskMessage): void {
     try {
       const bounds = computeBounds(task.position);
-      if (task.returnPosition === true) {
-        this.post({ type: "boundsDone", id: task.id, bounds, position: task.position }, [
-          task.position.buffer as ArrayBuffer,
-        ]);
-      } else {
-        this.post({ type: "boundsDone", id: task.id, bounds }, []);
-      }
+      this.post({ type: "boundsDone", id: task.id, bounds, position: task.position }, [
+        task.position.buffer as ArrayBuffer,
+      ]);
     } catch (error) {
       this.post({ type: "taskError", id: task.id, message: errorMessage(error) }, []);
     }

@@ -34,15 +34,9 @@ export class ColorableMergedEdgeNodeMaterial
     param?: ColorableMergedEdgeNodeMaterialParam,
   ) {
     super();
-    if (colors.getSize() === 0) {
-      throw new Error(`ColorableMergedNodeMaterialには少なくとも1つ以上のTweenableColorが必要です。
-          このMaterialに紐づけられたTweenableColoMapには1つもTweenableColorが登録されていません。`);
-    }
-
-    this.indexedColors = ColorableMergedBodyNodeMaterial.initColorUniformArray(colors.getSize());
-    this.uniformsColorArray = ColorableMergedBodyNodeMaterial.initUniformsColorArray(
-      this.indexedColors,
-    );
+    const table = ColorableMergedBodyNodeMaterial.createColorTable(colors);
+    this.indexedColors = table.indexedColors;
+    this.uniformsColorArray = table.uniformsColorArray;
 
     this.depthWrite = param?.depthWrite ?? true;
     this.transparent = true;

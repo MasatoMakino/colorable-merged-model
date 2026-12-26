@@ -62,20 +62,6 @@ export interface EdgeWorkerResult {
   boundingSphere: Sphere | null;
 }
 
-/**
- * The values that `computeBoundingBox()` and `computeBoundingSphere()` of
- * three.js give for a position array.
- */
-export interface GeometryBoundsResult {
-  boundingBox: Box3;
-  boundingSphere: Sphere;
-}
-
-export interface BoundsTaskOptions {
-  /** Rejects the task with the reason of the signal when the signal aborts, as in {@link EdgeWorkerTaskOptions}. */
-  signal?: AbortSignal;
-}
-
 export interface MergeTaskOptions {
   /**
    * Also compute the bounds of the merged geometry. The geometry gets no
@@ -99,12 +85,17 @@ interface PoolTask {
   answerType: TaskAnswer["type"];
   cost: number;
   /**
-   * Builds the message and lists the buffers to transfer. generate() and
-   * computeBounds() transfer copies, so the caller keeps its arrays.
+   * Builds the message and lists the buffers to transfer. generate()
+   * transfers copies, so the caller keeps its arrays.
    */
   createMessage: (id: number) => { message: TaskMessage; transfer: Transferable[] };
   resolve: (answer: TaskAnswer) => void;
   reject: (reason: unknown) => void;
+}
+
+interface GeometryBoundsResult {
+  boundingBox: Box3;
+  boundingSphere: Sphere;
 }
 
 function toBoundsResult(bounds: GeometryBounds | null): GeometryBoundsResult | null {
@@ -192,7 +183,7 @@ export class EdgeWorkerPool {
    * The pool copies the arrays when it posts the task to a worker, so keep
    * them unchanged until the promise settles. The edge tasks of one
    * synchronous batch start with the largest one, after the bounds tasks of
-   * the batch.
+   * {@link mergeGeometries} that wait for a worker.
    */
   generate(
     position: Float32Array,
@@ -236,36 +227,6 @@ export class EdgeWorkerPool {
   }
 
   /**
-   * Resolves with the values that `computeBoundingBox()` and
-   * `computeBoundingSphere()` of three.js give for a geometry with this
-   * position array, or with null when the array is empty.
-   *
-   * The task does not wait for the WASM module. A batch runs its bounds tasks
-   * before its edge tasks. Failures, aborts, and the copy of the array work as
-   * in {@link generate}.
-   */
-  computeBounds(
-    position: Float32Array,
-    options: BoundsTaskOptions = {},
-  ): Promise<GeometryBoundsResult | null> {
-    return this.enqueue(
-      {
-        answerType: "boundsDone",
-        cost: position.length / 3,
-        createMessage: (id) => {
-          const positionCopy = position.slice();
-          return {
-            message: { type: "bounds", id, position: positionCopy },
-            transfer: [positionCopy.buffer],
-          };
-        },
-      },
-      options.signal,
-      (answer: EdgeWorkerBoundsDoneMessage) => toBoundsResult(answer.bounds),
-    );
-  }
-
-  /**
    * Resolves with the geometry that `mergeGeometries(geometries)` of three.js
    * returns, or with null where it returns null, with the reason in the
    * console as three.js gives it. With `computeBounds`, the geometry has the
@@ -303,28 +264,7 @@ export class EdgeWorkerPool {
     let bounds: GeometryBoundsResult | null = null;
     if (boundsAttribute >= 0) {
       const position = arrays.attributes[boundsAttribute] as Float32Array;
-      const answer = await this.enqueue(
-        {
-          answerType: "boundsDone",
-          cost: position.length / 3,
-          createMessage: (id) => ({
-            message: { type: "bounds", id, position, returnPosition: true },
-            transfer: [position.buffer as ArrayBuffer],
-          }),
-        },
-        signal,
-        (answer: EdgeWorkerBoundsDoneMessage) => {
-          if (answer.position === undefined) {
-            throw new Error(
-              "the worker returned no position array; the worker file may come from another version of the library",
-            );
-          }
-          if (answer.bounds === null && answer.position.length > 0) {
-            throw new Error("the worker returned no bounds for a non-empty position array");
-          }
-          return { bounds: toBoundsResult(answer.bounds), position: answer.position };
-        },
-      );
+      const answer = await this.enqueueBounds(position, signal);
       arrays.attributes[boundsAttribute] = answer.position;
       bounds = answer.bounds;
     }
@@ -334,6 +274,35 @@ export class EdgeWorkerPool {
       merged.boundingSphere = bounds.boundingSphere;
     }
     return merged;
+  }
+
+  /** Transfers the position array to a worker without a copy. The worker transfers it back. */
+  private enqueueBounds(
+    position: Float32Array,
+    signal: AbortSignal | undefined,
+  ): Promise<{ bounds: GeometryBoundsResult | null; position: Float32Array }> {
+    return this.enqueue(
+      {
+        answerType: "boundsDone",
+        cost: position.length / 3,
+        createMessage: (id) => ({
+          message: { type: "bounds", id, position },
+          transfer: [position.buffer as ArrayBuffer],
+        }),
+      },
+      signal,
+      (answer: EdgeWorkerBoundsDoneMessage) => {
+        if (answer.position === undefined) {
+          throw new Error(
+            "the worker returned no position array; the worker file may come from another version of the library",
+          );
+        }
+        if (answer.bounds === null && answer.position.length >= 3) {
+          throw new Error("the worker returned no bounds for a position array with a vertex");
+        }
+        return { bounds: toBoundsResult(answer.bounds), position: answer.position };
+      },
+    );
   }
 
   private enqueue<A extends TaskAnswer, T>(

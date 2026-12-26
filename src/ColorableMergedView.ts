@@ -3,7 +3,9 @@ import {
   ColorableMergedBody,
   type ColorableMergedBodyParam,
   ColorableMergedEdge,
+  type ColorableMergedEdgeClass,
   type ColorableMergedEdgeParam,
+  type IColorableMergedEdge,
 } from "./index.js";
 
 /**
@@ -38,11 +40,13 @@ async function settleAll(merges: (Promise<void> | undefined)[]): Promise<void> {
  * 半透明なモデルと、エッジの組み合わせで構成される。
  * それぞれに対して、色変更アニメーションができる。
  */
-export class ColorableMergedView extends Group {
+export class ColorableMergedView<
+  Edge extends IColorableMergedEdge = ColorableMergedEdge,
+> extends Group {
   static readonly MODEL_INDEX = "MODEL_INDEX";
 
   readonly body?: ColorableMergedBody;
-  readonly edge?: ColorableMergedEdge;
+  readonly edge?: Edge;
 
   /**
    * ジオメトリのグループIDを抽出する関数。
@@ -56,9 +60,13 @@ export class ColorableMergedView extends Group {
     return Number(match[1]);
   };
 
+  /**
+   * @param option.edgeClass The class of the edge, which selects how the lines are drawn. Default: ColorableMergedEdge.
+   */
   constructor(option: {
     bodyOption?: ColorableMergedBodyParam;
     edgeOption?: ColorableMergedEdgeParam;
+    edgeClass?: ColorableMergedEdgeClass<Edge>;
   }) {
     super();
 
@@ -67,7 +75,9 @@ export class ColorableMergedView extends Group {
       this.add(this.body);
     }
     if (option.edgeOption != null) {
-      this.edge = new ColorableMergedEdge(option.edgeOption);
+      const edgeClass =
+        option.edgeClass ?? (ColorableMergedEdge as unknown as ColorableMergedEdgeClass<Edge>);
+      this.edge = new edgeClass(option.edgeOption);
       this.add(this.edge);
     }
   }
