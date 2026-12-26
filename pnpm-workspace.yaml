@@ -3,7 +3,7 @@ trustPolicy: no-downgrade
 trustPolicyExclude:
   - tsrs@7.1.0-beta.tsrs4
 catalog:
-  vite-plus: 1.10.0
+  vite-plus: 1.11.0
   "@vitest/coverage-istanbul": 5.1.2
 peerDependencyRules:
   allowAny:
